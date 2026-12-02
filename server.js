@@ -7535,7 +7535,7 @@ async function getUser(req) {
         const u = r.ok ? await r.json() : null;
         const md = (u && u.user_metadata) || {};
         const ava = [md.iz_avatar, md.avatar_url, md.picture].find(x => typeof x === 'string' && /^https:\/\/[^\s"'<>]{8,500}$/.test(x)) || null;
-        const user = u && u.id ? { id: String(u.id), email: u.email || null, name: md.full_name || md.name || null, avatar: md.iz_avatar === '' ? null : ava } : null;
+        const user = u && u.id ? { id: String(u.id), email: u.email || null, name: md.full_name || md.name || null, avatar: md.iz_avatar === '' ? null : ava, since: u.created_at || null } : null;
         userCache.set(token, user, 5 * MIN);
         return user;
     } catch (err) {
