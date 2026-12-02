@@ -7579,7 +7579,10 @@ async function handleConfig(req, res) {
         channel: tgOn() ? (tgChannel().startsWith('@') ? tgChannel() : 'on') : null,
         orders: !!orders,
         sellerTg: !!(orders && sellerTg),
-        watch: !!(watchTgOn() && adsOn() && await withTimeout(tableReady('watches'), 2500).catch(() => false))
+        watch: !!(watchTgOn() && adsOn() && await withTimeout(tableReady('watches'), 2500).catch(() => false)),
+        // «Паём»: переписка и отзывы (таблицы из sql/chat.sql созданы)
+        msg: !!(await withTimeout(msgOn(), 2500).catch(() => false)),
+        reviews: !!(adsOn() && await withTimeout(tableReady('reviews'), 2500).catch(() => false))
     });
 }
 
@@ -9454,6 +9457,251 @@ app.post('/api/watch', handleWatchCreate);
 app.post('/api/tg/watch-cmd', handleWatchCmd);
 app.get('/api/watch/tick', handleWatchTick);
 
+// ---------------------------------------------------------------------------
+// «Паём» (02.12.2026): переписка покупателя и продавца по объявлению iZamoN, переписка с iZamoN (поддержка), отзывы, жалобы.
+// Таблицы — sql/chat.sql (владелец запускает в Supabase один раз). Пока таблиц нет — /api/config → msg: false, вкладка на сайте молчит.
+// Читать и писать может только участник переписки; владелец iZamoN (ADMIN_EMAILS) — ещё и переписки «поддержка».
+// Ссылки из сообщений убираются (как в заявках); просьба о предоплате или номер карты — пометка warn (сайт предупреждает).
+// ---------------------------------------------------------------------------
+const MSG_SUPPORT = 'support';
+const msgLimited = makeLimiter(30, MIN);          // сообщений в минуту с одного адреса
+const msgStartLimited = makeLimiter(10, 10 * MIN); // новых переписок за 10 минут
+const reviewLimited = makeLimiter(5, 10 * MIN);
+const MSG_WARN = /(?:пеш\s*пардохт|пешпардохт|предоплат|аванс|задат|oldindan\s+to['ʻ’]?lov|prepay|рақами\s+корт|номер\s+карт|karta\s+raqam|(?<!\d)(?:\d[ -]?){15,18}\d(?!\d))/i;
+// грубые слова — звёздочками (короткий список явных ругательств на трёх языках; остальное — по жалобе)
+const MSG_RUDE = /(?<![\p{L}])(?:бля[дт]?\p{L}*|хуй\p{L}*|хуе\p{L}*|пизд\p{L}*|еба\p{L}*|ёба\p{L}*|сука|суки|мудак\p{L}*|гандон\p{L}*|харом\s*зода|ҳаромзода|ҷалаб\p{L}*|qanjiq|jalab\p{L}*)(?![\p{L}])/giu;
+function msgClean(v) {
+    return clip(v, 1200).replace(/(?:https?:\/\/|www\.|(?:t|telegram)\.me\/|wa\.me\/|bit\.ly\/)\S*/gi, ' ')
+        .replace(MSG_RUDE, m => m[0] + '*'.repeat(Math.max(2, m.length - 1))).replace(/\s{2,}/g, ' ').trim().slice(0, 1000);
+}
+async function msgOn() { return adsOn() && await tableReady('chat_threads') && await tableReady('chat_messages'); }
+async function msgThread(id) { const r = await sb(`chat_threads?select=*&id=eq.${id}&limit=1`); return r && r[0] ? r[0] : null; }
+// роль человека в переписке: buyer | seller | admin (поддержка) | null — чужая
+async function msgRole(user, t) {
+    if (!user || !t) return null;
+    if (t.buyer_id === user.id) return 'buyer';
+    if (t.seller_id === user.id) return 'seller';
+    if (t.seller_id === MSG_SUPPORT && isAdmin(user)) return 'admin';
+    return null;
+}
+async function msgNames(ids) {
+    const out = {};
+    const list = [...new Set(ids.filter(x => x && x !== MSG_SUPPORT && /^[\w-]{8,64}$/.test(x)))];
+    if (!list.length) return out;
+    try { (await sb(`sellers?select=user_id,name&user_id=in.(${list.map(encodeURIComponent).join(',')})`) || []).forEach(r => { out[r.user_id] = r.name; }); } catch (e) { /* без имён */ }
+    return out;
+}
+const MSG_TG = {
+    tg: (t, who, text) => `💬 Паёми нав аз ${who}${t ? ` — «${t}»` : ''}:\n${text}\n\n🔗 Ҷавоб: ${SITE_URL}`,
+    ru: (t, who, text) => `💬 Новое сообщение от ${who}${t ? ` — «${t}»` : ''}:\n${text}\n\n🔗 Ответить: ${SITE_URL}`,
+    uz: (t, who, text) => `💬 ${who}dan yangi xabar${t ? ` — «${t}»` : ''}:\n${text}\n\n🔗 Javob: ${SITE_URL}`
+};
+
+async function handleMsgStart(req, res) {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    if (!(await msgOn())) return res.status(503).json({ ok: false, error: 'msg_off' });
+    if (msgStartLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        let row;
+        if (b.support) {
+            const found = await sb(`chat_threads?select=id&buyer_id=eq.${encodeURIComponent(user.id)}&seller_id=eq.${MSG_SUPPORT}&limit=1`);
+            if (found && found[0]) return res.json({ ok: true, id: found[0].id });
+            row = { ad_id: null, ad_title: null, seller_id: MSG_SUPPORT, buyer_id: user.id, buyer_name: clip(user.name || '', 60) || null };
+        } else {
+            const adId = String(b.ad == null ? '' : b.ad);
+            if (!/^\d{1,15}$/.test(adId)) return res.status(400).json({ ok: false, error: 'bad_ad' });
+            const ads = await sb(`ads?select=id,title,owner,image_url&id=eq.${adId}&status=eq.active&limit=1`);
+            const ad = ads && ads[0];
+            if (!ad || !ad.owner) return res.status(404).json({ ok: false, error: 'ad_not_found' });
+            if (String(ad.owner) === user.id) return res.status(400).json({ ok: false, error: 'own_ad' });
+            const found = await sb(`chat_threads?select=id&buyer_id=eq.${encodeURIComponent(user.id)}&ad_id=eq.${adId}&limit=1`);
+            if (found && found[0]) return res.json({ ok: true, id: found[0].id });
+            const me = await getSeller(user.id).catch(() => null);
+            row = { ad_id: Number(adId), ad_title: clip(ad.title, 120), ad_photo: /^https:\/\//.test(ad.image_url || '') ? String(ad.image_url).slice(0, 500) : null,
+                seller_id: String(ad.owner), buyer_id: user.id, buyer_name: clip((me && me.name) || user.name || '', 60) || null };
+        }
+        const made = await sb('chat_threads', { method: 'POST', body: row, prefer: 'return=representation' });
+        return res.json({ ok: true, id: made && made[0] ? made[0].id : null });
+    } catch (err) {
+        console.warn(`[msg start Сбой]: ${scrub(err.message)}`);
+        return res.status(503).json({ ok: false, error: 'store_failed' });
+    }
+}
+
+async function handleMsgInbox(req, res) {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required', items: [] });
+    if (!(await msgOn())) return res.json({ ok: true, off: true, items: [], unread: 0 });
+    try {
+        const id = encodeURIComponent(user.id), admin = isAdmin(user);
+        const or = admin ? `or=(buyer_id.eq.${id},seller_id.eq.${id},seller_id.eq.${MSG_SUPPORT})` : `or=(buyer_id.eq.${id},seller_id.eq.${id})`;
+        const rows = await sb(`chat_threads?select=id,last_at,ad_id,ad_title,ad_photo,seller_id,buyer_id,buyer_name,last_text,seller_unread,buyer_unread,blocked_by&${or}&order=last_at.desc&limit=100`) || [];
+        const names = await msgNames(rows.map(r => r.seller_id));
+        let unread = 0;
+        const items = rows.map(r => {
+            const role = r.buyer_id === user.id ? 'buyer' : (r.seller_id === user.id ? 'seller' : 'admin');
+            const n = role === 'buyer' ? r.buyer_unread : r.seller_unread;
+            unread += n;
+            return { id: r.id, role, support: r.seller_id === MSG_SUPPORT, ad: r.ad_id, title: r.ad_title, photo: r.ad_photo,
+                other: role === 'buyer' ? (r.seller_id === MSG_SUPPORT ? 'iZamoN' : names[r.seller_id] || null) : (r.buyer_name || null),
+                last: r.last_text, at: r.last_at, unread: n, blocked: !!r.blocked_by };
+        });
+        return res.json({ ok: true, items, unread, admin });
+    } catch (err) {
+        console.warn(`[msg inbox Сбой]: ${scrub(err.message)}`);
+        return res.status(503).json({ ok: false, error: 'store_failed', items: [] });
+    }
+}
+
+async function handleMsgRead(req, res) {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    const id = String(req.params?.id || ''), after = String(req.query?.after || '0');
+    if (!/^\d{1,15}$/.test(id) || !/^\d{1,15}$/.test(after)) return res.status(400).json({ ok: false, error: 'bad_request' });
+    if (!(await msgOn())) return res.status(503).json({ ok: false, error: 'msg_off' });
+    try {
+        const t = await msgThread(id), role = await msgRole(user, t);
+        if (!role) return res.status(404).json({ ok: false, error: 'not_found' });
+        const rows = await sb(`chat_messages?select=id,created_at,sender_id,body,warn&thread_id=eq.${id}&id=gt.${after}&order=id.asc&limit=200`) || [];
+        const field = role === 'buyer' ? 'buyer_unread' : 'seller_unread';
+        if (t[field]) { try { await sb(`chat_threads?id=eq.${id}`, { method: 'PATCH', body: { [field]: 0 }, prefer: 'return=minimal' }); } catch (e) { /* не страшно */ } }
+        const names = await msgNames([t.seller_id]);
+        let reviewed = false;
+        if (role === 'buyer' && t.seller_id !== MSG_SUPPORT && await tableReady('reviews')) {
+            try { const rv = await sb(`reviews?select=id&thread_id=eq.${id}&limit=1`); reviewed = !!(rv && rv[0]); } catch (e) { /* нет */ }
+        }
+        // «мои» сообщения: у поддержки «мои» — все, что написал любой владелец iZamoN
+        const mine = m => role === 'admin' ? m.sender_id !== t.buyer_id : m.sender_id === user.id;
+        return res.json({ ok: true, thread: { id: t.id, role, support: t.seller_id === MSG_SUPPORT, ad: t.ad_id, title: t.ad_title, photo: t.ad_photo,
+            other: role === 'buyer' ? (t.seller_id === MSG_SUPPORT ? 'iZamoN' : names[t.seller_id] || null) : (t.buyer_name || null),
+            blocked: !!t.blocked_by, blockedByMe: t.blocked_by === user.id, reviewed },
+            items: rows.map(m => ({ id: m.id, at: m.created_at, mine: mine(m), body: m.body, warn: !!m.warn })) });
+    } catch (err) {
+        console.warn(`[msg read Сбой]: ${scrub(err.message)}`);
+        return res.status(503).json({ ok: false, error: 'store_failed' });
+    }
+}
+
+async function handleMsgSend(req, res) {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    if (msgLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
+    const id = String(req.params?.id || '');
+    if (!/^\d{1,15}$/.test(id)) return res.status(400).json({ ok: false, error: 'bad_request' });
+    if (!(await msgOn())) return res.status(503).json({ ok: false, error: 'msg_off' });
+    const text = msgClean(req.body && req.body.text);
+    if (!text) return res.status(400).json({ ok: false, error: 'empty' });
+    try {
+        const t = await msgThread(id), role = await msgRole(user, t);
+        if (!role) return res.status(404).json({ ok: false, error: 'not_found' });
+        if (t.blocked_by) return res.status(403).json({ ok: false, error: 'blocked' });
+        const warn = MSG_WARN.test(text);
+        const made = await sb('chat_messages', { method: 'POST', body: { thread_id: Number(id), sender_id: user.id, body: text, warn }, prefer: 'return=representation' });
+        const toSeller = role === 'buyer';
+        const patch = { last_at: new Date().toISOString(), last_text: cutAtWord(text, 120) };
+        if (toSeller) patch.seller_unread = (t.seller_unread || 0) + 1; else patch.buyer_unread = (t.buyer_unread || 0) + 1;
+        await sb(`chat_threads?id=eq.${id}`, { method: 'PATCH', body: patch, prefer: 'return=minimal' });
+        // Telegram — только на первое непрочитанное, чтобы не засыпать человека уведомлениями
+        if (toSeller && !t.seller_unread) {
+            const lang = ['tg', 'ru', 'uz'].includes(req.body && req.body.lang) ? req.body.lang : 'tg';
+            const who = t.buyer_name || (lang === 'ru' ? 'покупателя' : lang === 'uz' ? 'xaridor' : 'харидор');
+            const msg = (MSG_TG[lang] || MSG_TG.tg)(t.ad_title, who, cutAtWord(text, 300));
+            const targets = t.seller_id === MSG_SUPPORT ? await adminIds() : [t.seller_id];
+            Promise.race([Promise.all(targets.map(x => notifySeller(x, msg))), new Promise(r => setTimeout(r, 8000))]).catch(() => {});
+        }
+        const m = made && made[0];
+        return res.json({ ok: true, item: m ? { id: m.id, at: m.created_at, mine: true, body: m.body, warn: !!m.warn } : null });
+    } catch (err) {
+        console.warn(`[msg send Сбой]: ${scrub(err.message)}`);
+        return res.status(503).json({ ok: false, error: 'store_failed' });
+    }
+}
+
+async function handleMsgBlock(req, res) {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    const id = String(req.params?.id || '');
+    if (!/^\d{1,15}$/.test(id)) return res.status(400).json({ ok: false, error: 'bad_request' });
+    try {
+        const t = await msgThread(id), role = await msgRole(user, t);
+        if (!role || role === 'admin') return res.status(404).json({ ok: false, error: 'not_found' });
+        const on = !!(req.body && req.body.on);
+        if (!on && t.blocked_by && t.blocked_by !== user.id) return res.status(403).json({ ok: false, error: 'not_yours' });
+        await sb(`chat_threads?id=eq.${id}`, { method: 'PATCH', body: { blocked_by: on ? user.id : null }, prefer: 'return=minimal' });
+        return res.json({ ok: true, blocked: on });
+    } catch (err) { return res.status(503).json({ ok: false, error: 'store_failed' }); }
+}
+
+async function handleMsgReport(req, res) {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    if (reportLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
+    const id = String(req.params?.id || '');
+    if (!/^\d{1,15}$/.test(id) || !(await tableReady('chat_reports'))) return res.status(400).json({ ok: false, error: 'bad_request' });
+    try {
+        const t = await msgThread(id), role = await msgRole(user, t);
+        if (!role) return res.status(404).json({ ok: false, error: 'not_found' });
+        const reason = ['scam', 'rude', 'spam', 'other'].includes(req.body && req.body.reason) ? req.body.reason : 'other';
+        await sb('chat_reports', { method: 'POST', body: { thread_id: Number(id), reporter_id: user.id, reason }, prefer: 'return=minimal' });
+        const ids = await adminIds();
+        const text = `⚠️ Жалоба на переписку #${id} (${reason})${t.ad_title ? ` — «${t.ad_title}»` : ''}. Разобрать в Supabase: chat_messages, thread_id = ${id}.`;
+        Promise.race([Promise.all(ids.map(x => notifySeller(x, text))), new Promise(r => setTimeout(r, 8000))]).catch(() => {});
+        return res.json({ ok: true });
+    } catch (err) { return res.status(503).json({ ok: false, error: 'store_failed' }); }
+}
+
+async function handleReviewCreate(req, res) {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    if (reviewLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
+    if (!(await tableReady('reviews'))) return res.status(503).json({ ok: false, error: 'reviews_off' });
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    const tid = String(b.thread == null ? '' : b.thread), stars = Number(b.stars);
+    if (!/^\d{1,15}$/.test(tid) || !(stars >= 1 && stars <= 5 && Number.isInteger(stars))) return res.status(400).json({ ok: false, error: 'bad_request' });
+    try {
+        const t = await msgThread(tid);
+        if (!t || t.buyer_id !== user.id || t.seller_id === MSG_SUPPORT) return res.status(404).json({ ok: false, error: 'not_found' });
+        // отзыв — только после настоящей переписки: писал покупатель и ответил продавец
+        const [a, s] = await Promise.all([
+            sb(`chat_messages?select=id&thread_id=eq.${tid}&sender_id=eq.${encodeURIComponent(user.id)}&limit=1`),
+            sb(`chat_messages?select=id&thread_id=eq.${tid}&sender_id=eq.${encodeURIComponent(t.seller_id)}&limit=1`)
+        ]);
+        if (!(a && a[0] && s && s[0])) return res.status(400).json({ ok: false, error: 'no_dialog' });
+        const row = { seller_id: t.seller_id, author_id: user.id, author_name: clip(t.buyer_name || user.name || '', 60) || null, thread_id: Number(tid), stars, body: msgClean(b.text).slice(0, 500) || null };
+        await sb('reviews?on_conflict=thread_id', { method: 'POST', body: row, prefer: 'resolution=merge-duplicates,return=minimal' });
+        return res.json({ ok: true });
+    } catch (err) {
+        console.warn(`[review Сбой]: ${scrub(err.message)}`);
+        return res.status(503).json({ ok: false, error: 'store_failed' });
+    }
+}
+
+// отзывы о продавце: ?seller=<id> или ?ad=<id объявления> (карточка знает только объявление); mine=1 — обо мне
+async function handleReviews(req, res) {
+    if (!(await tableReady('reviews'))) return res.json({ ok: true, off: true, avg: 0, count: 0, items: [] });
+    try {
+        let seller = String(req.query?.seller || '');
+        if (req.query?.mine) { const u = await getUser(req); if (!u) return res.status(401).json({ ok: false, error: 'login_required' }); seller = u.id; }
+        else if (req.query?.ad && /^\d{1,15}$/.test(String(req.query.ad))) {
+            const r = await sb(`ads?select=owner&id=eq.${req.query.ad}&limit=1`); seller = r && r[0] && r[0].owner ? String(r[0].owner) : '';
+        }
+        if (!/^[\w-]{8,64}$/.test(seller)) return res.status(400).json({ ok: false, error: 'bad_request' });
+        const rows = await sb(`reviews?select=created_at,author_name,stars,body&seller_id=eq.${encodeURIComponent(seller)}&order=created_at.desc&limit=200`) || [];
+        const avg = rows.length ? Math.round(rows.reduce((s, r) => s + r.stars, 0) / rows.length * 10) / 10 : 0;
+        return res.json({ ok: true, avg, count: rows.length, items: rows.slice(0, 30).map(r => ({ at: r.created_at, name: r.author_name, stars: r.stars, text: r.body })) });
+    } catch (err) { return res.status(503).json({ ok: false, error: 'store_failed' }); }
+}
+
+app.post('/api/msg/start', handleMsgStart);
+app.get('/api/msg/inbox', handleMsgInbox);
+app.get('/api/msg/t/:id', handleMsgRead);
+app.post('/api/msg/t/:id', handleMsgSend);
+app.post('/api/msg/t/:id/block', handleMsgBlock);
+app.post('/api/msg/t/:id/report', handleMsgReport);
+app.post('/api/reviews', handleReviewCreate);
+app.get('/api/reviews', handleReviews);
 app.post('/api/orders', handleOrderCreate);
 app.get('/api/orders/mine', handleOrdersMine);
 app.post('/api/orders/:id/status', handleOrderStatus);
