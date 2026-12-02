@@ -2488,7 +2488,27 @@ async function openaiByResponses(model, system, userText, maxTokens, timeoutMs) 
     if (!t) throw new Error('Empty response');
     return { text: t, sources: [], usage: resp.usage || null, via: 'responses' };
 }
+// OpenRouter «402: нужно больше средств» — тоже пауза на час: иначе каждый перевод карточек и каждый ответ лишний раз ждёт отказа
+// (02.12.2026 живой замер: «can only afford 270 tokens» — до 15 отказов на один поиск объявлений)
+// OpenRouter сам пишет, на сколько токенов хватает («can only afford 270»): запросы крупнее этого час не шлём, мелкие (короткий ответ) — можно.
+const OPENROUTER_PAY = { noCreditUntil: 0, afford: Infinity };
 async function askChat(client, model, system, userText, maxTokens = 300, extra = null, timeoutMs = 10000, reqOpts = undefined) {
+    if (client && client === openrouter) {
+        const paused = Date.now() < OPENROUTER_PAY.noCreditUntil;
+        if (paused && (extra && extra.max_tokens || maxTokens) > OPENROUTER_PAY.afford) throw Object.assign(new Error('openrouter: нет средств (пауза)'), { status: 402 });
+        try { return await askChatRaw(client, model, system, userText, maxTokens, extra, timeoutMs, reqOpts); }
+        catch (err) {
+            if (err && (err.status === 402 || /requires more credits|insufficient credits|can only afford/i.test(String(err.message)))) {
+                const m = /can only afford (\d+)/i.exec(String(err.message));
+                OPENROUTER_PAY.afford = m ? Math.max(0, +m[1] - 20) : 0;
+                OPENROUTER_PAY.noCreditUntil = Date.now() + OPENAI_NOCREDIT_MS;
+            }
+            throw err;
+        }
+    }
+    return askChatRaw(client, model, system, userText, maxTokens, extra, timeoutMs, reqOpts);
+}
+async function askChatRaw(client, model, system, userText, maxTokens = 300, extra = null, timeoutMs = 10000, reqOpts = undefined) {
     if (client === openai && !extra) {
         if (Date.now() < OPENAI_CHAT.noCreditUntil) throw Object.assign(new Error('openai: нет средств (пауза)'), { status: 429 });
         if (OPENAI_CHAT.viaResponses) {
@@ -10588,7 +10608,7 @@ async function handleDiag(req, res) {
         if (geminiKey) for (const m of [...new Set([...GEMINI_MODELS, 'gemini-3.5-flash-lite'])]) list.push(gem(m));
         if (openai) list.push(ping('openai', async () => (await withTimeout(openai.chat.completions.create({ model: OPENAI_MODEL, messages: [{ role: 'user', content: 'Say OK' }], max_tokens: 5 }, HEART_NO_RETRY), 15000)).choices[0].message.content));
         if (openrouter) list.push(ping('openrouter:' + OPENROUTER_MODEL, async () => (await withTimeout(openrouter.chat.completions.create({ model: OPENROUTER_MODEL, messages: [{ role: 'user', content: 'Say OK' }], max_tokens: 5 }, HEART_NO_RETRY), 15000)).choices[0].message.content));
-        return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), results: await Promise.all(list), pauses: { geminiSec: Math.max(0, Math.round((geminiDownUntil - Date.now()) / 1000)), openaiSec: Math.max(0, Math.round((OPENAI_CHAT.noCreditUntil - Date.now()) / 1000)) } });
+        return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), results: await Promise.all(list), pauses: { geminiSec: Math.max(0, Math.round((geminiDownUntil - Date.now()) / 1000)), openaiSec: Math.max(0, Math.round((OPENAI_CHAT.noCreditUntil - Date.now()) / 1000)), openrouterSec: Math.max(0, Math.round((OPENROUTER_PAY.noCreditUntil - Date.now()) / 1000)), openrouterAfford: isFinite(OPENROUTER_PAY.afford) ? OPENROUTER_PAY.afford : null } });
     }
     if (req.query?.tts === '1') {
         const tl = ['tg', 'ru', 'uz'].includes(req.query.lang) ? req.query.lang : 'tg';
