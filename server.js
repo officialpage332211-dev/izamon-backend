@@ -2295,6 +2295,8 @@ function noteGeminiFailure(err) {
 }
 function resetGeminiBreaker() { geminiDownUntil = 0; geminiFails = 0; }
 
+// «Нет средств» у OpenAI — это не сбой на минуту: пока счёт не пополнят, ждать его каждые 10 минут = 15 секунд зависания у кого-то (02.12.2026)
+const OPENAI_NOCREDIT_MS = Number(process.env.OPENAI_NOCREDIT_MS) || 60 * 60e3;
 let thinkingOk = true;
 const GEMINI_MODELS = [...new Set([GEMINI_MODEL, ...(process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.6-flash').split(',').map(x => x.trim()).filter(Boolean)])];
 
@@ -2491,7 +2493,7 @@ async function askChat(client, model, system, userText, maxTokens = 300, extra =
             catch (err) {
                 // Пауза на 10 минут — только если и Responses честно сказал «нет средств». Тайм-аут или временный сбой одного
                 // запроса (при нагрузке их бывает несколько одновременно) не должен на 10 минут оставлять сайт без перевода.
-                if (/no credits|quota|billing|insufficient/i.test(String(err && err.message))) { OPENAI_CHAT.viaResponses = false; OPENAI_CHAT.noCreditUntil = Date.now() + 10 * 60e3; }
+                if (/no credits|quota|billing|insufficient/i.test(String(err && err.message))) { OPENAI_CHAT.viaResponses = false; OPENAI_CHAT.noCreditUntil = Date.now() + OPENAI_NOCREDIT_MS; }
                 throw err;
             }
         }
@@ -2516,7 +2518,7 @@ async function askChat(client, model, system, userText, maxTokens = 300, extra =
                 const r = await openaiByResponses(model, system, userText, maxTokens, timeoutMs);
                 OPENAI_CHAT.viaResponses = true;
                 return r;
-            } catch (e2) { if (/no credits|quota|billing|insufficient/i.test(String(e2 && e2.message))) OPENAI_CHAT.noCreditUntil = Date.now() + 10 * 60e3; else OPENAI_CHAT.viaResponses = true; throw err; }
+            } catch (e2) { if (/no credits|quota|billing|insufficient/i.test(String(e2 && e2.message))) OPENAI_CHAT.noCreditUntil = Date.now() + OPENAI_NOCREDIT_MS; else OPENAI_CHAT.viaResponses = true; throw err; }
         }
         if (!(err && err.status === 400 && /max_tokens|max_completion_tokens|unsupported parameter/i.test(String(err.message)))) throw err;
         client.__izTokParam = (client.__izTokParam || 'max_tokens') === 'max_tokens' ? 'max_completion_tokens' : 'max_tokens';
@@ -10569,6 +10571,21 @@ async function handleDiag(req, res) {
                 slice: at >= 0 ? null : html.slice(from, from + len).replace(/\s+/g, ' ')
             };
         }) });
+    }
+    // /diag?aiping=1: каждый ИИ — один короткий запрос напрямую (без предохранителей): работает ли, сколько ждать, что ответил
+    if (req.query?.aiping === '1') {
+        const ping = async (name, run) => { const t0 = Date.now(); try { const r = await run(); return { name, ok: true, ms: Date.now() - t0, text: String(r || '').slice(0, 40) }; } catch (e) { return { name, ok: false, ms: Date.now() - t0, status: e.status || null, error: String(e.message || e).slice(0, 160) }; } };
+        const gem = model => ping('gemini:' + model, async () => {
+            const r = await withTimeout(fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Say OK' }] }], generationConfig: { maxOutputTokens: 20 } }) }), 15000);
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw Object.assign(new Error((j.error && (j.error.status + ' ' + j.error.message)) || ('HTTP ' + r.status)), { status: r.status });
+            return ((((j.candidates || [])[0] || {}).content || {}).parts || []).map(x => x.text || '').join('');
+        });
+        const list = [];
+        if (geminiKey) for (const m of [...new Set([...GEMINI_MODELS, 'gemini-3.5-flash-lite'])]) list.push(gem(m));
+        if (openai) list.push(ping('openai', async () => (await withTimeout(openai.chat.completions.create({ model: OPENAI_MODEL, messages: [{ role: 'user', content: 'Say OK' }], max_tokens: 5 }, HEART_NO_RETRY), 15000)).choices[0].message.content));
+        if (openrouter) list.push(ping('openrouter:' + OPENROUTER_MODEL, async () => (await withTimeout(openrouter.chat.completions.create({ model: OPENROUTER_MODEL, messages: [{ role: 'user', content: 'Say OK' }], max_tokens: 5 }, HEART_NO_RETRY), 15000)).choices[0].message.content));
+        return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), results: await Promise.all(list), pauses: { geminiSec: Math.max(0, Math.round((geminiDownUntil - Date.now()) / 1000)), openaiSec: Math.max(0, Math.round((OPENAI_CHAT.noCreditUntil - Date.now()) / 1000)) } });
     }
     if (req.query?.tts === '1') {
         const tl = ['tg', 'ru', 'uz'].includes(req.query.lang) ? req.query.lang : 'tg';
