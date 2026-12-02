@@ -75,7 +75,8 @@ const OPENAI_SEARCH_MODEL = process.env.OPENAI_SEARCH_MODEL || 'gpt-4o-mini';
 const SB_URL = () => (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SB_KEY = () => process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_KEY || '';
 function adsOn() { return !!(SB_URL() && SB_KEY()); }
-const VOICES = new Set(['ash', 'onyx', 'echo', 'verse', 'ballad', 'coral']);
+// Голоса озвучки (02.12.2026: 10 вместо 6). Имя — как у OpenAI (старые настройки людей не ломаются), звучит голос Gemini из GEMINI_VOICE.
+const VOICES = new Set(['ash', 'onyx', 'cedar', 'echo', 'verse', 'ballad', 'coral', 'marin', 'nova', 'sage']);
 const MAX_ACTIVE = Number(process.env.MAX_CONCURRENT_AI) || 12;
 
 // ---------------------------------------------------------------------------
@@ -130,7 +131,7 @@ function makeLimiter(max, windowMs = 60000) {
 
 const chatLimited = makeLimiter(Number(process.env.RATE_LIMIT_PER_MIN) || 20);
 const importLimited = makeLimiter(6);
-const speakLimited = makeLimiter(Number(process.env.SPEAK_LIMIT_PER_MIN) || 10);
+const speakLimited = makeLimiter(Number(process.env.SPEAK_LIMIT_PER_MIN) || 24); // ответ читается двумя частями (первая — быстро), плюс смена голоса в плеере
 
 // Общий дневной лимит обращений к ИИ на весь сайт — защита кошелька, даже если кто-то шлёт запросы с тысяч адресов.
 // Сутки считаются по Душанбе (UTC+5). Число меняется переменной AI_DAY_LIMIT на Render. Счётчик в памяти: перезапуск сервера его обнуляет.
@@ -7163,10 +7164,35 @@ app.post('/api/import', handleImport);
 const ttsCache = new TTLCache(150);
 const VOICE_LANG = { tg: 'Tajik', ru: 'Russian', uz: 'Uzbek' };
 
-function voiceInstructions(lang) {
-    return `Speak as a native ${VOICE_LANG[lang]} speaker from ${lang === 'uz' ? 'Tashkent' : lang === 'ru' ? 'Moscow' : 'Dushanbe'}, with a natural local accent, not a foreign one. Voice: warm, calm and human, like a kind older brother; not robotic, not glassy, not exaggerated. Pace: unhurried, with natural pauses between sentences and softly falling endings. Read numbers and prices naturally.`;
+// Характер каждого голоса (подсказка к интонации) и настроение текста: предупреждение — серьёзно и бережно,
+// приветствие и хорошая новость — с улыбкой в голосе, вопрос — с вопросительной интонацией.
+const VOICE_PERSONA = {
+    ash: 'a friendly, soft-spoken young man', onyx: 'a calm man with a deep, low, reassuring voice', cedar: 'a confident, knowledgeable man, like a good radio host',
+    echo: 'a warm, easy-going man', verse: 'a calm, even, unhurried man', ballad: 'a lively, expressive man who tells things with feeling',
+    coral: 'a gentle, soft-spoken woman', marin: 'a warm, caring woman, like a kind older sister', nova: 'a bright, cheerful young woman', sage: 'a calm, smooth, composed woman'
+};
+function speechMood(text) {
+    const t = String(text || '').toLowerCase();
+    if (/(огоҳ|эҳтиёт|хатар|осторожн|опасн|внимание|xavf|ehtiyot|diqqat|⚠|sos|101|102|103|112)/.test(t)) return 'serious and caring, clear and steady, no smiling';
+    if (/^(салом|ассалом|здравствуй|привет|добр|salom|assalom)|табрик|поздравл|tabrik|муборак|mubarak/.test(t)) return 'with a gentle smile in the voice, welcoming';
+    return 'friendly and confident, lightly emphasising the key words, numbers and names';
+}
+function voiceInstructions(lang, voice, text) {
+    const who = VOICE_PERSONA[voice] || VOICE_PERSONA.ash;
+    const city = lang === 'uz' ? 'Tashkent' : lang === 'ru' ? 'Moscow' : 'Dushanbe';
+    const pron = lang === 'tg' ? ' Pronounce Tajik letters ӣ ӯ ҳ қ ғ ҷ correctly, as a Dushanbe native does; Russian loanwords keep Tajik stress.' : lang === 'uz' ? " Pronounce o‘ g‘ sh ch and q correctly, as a Tashkent native does." : '';
+    return `Speak in ${VOICE_LANG[lang]} as ${who}, a native speaker from ${city} with a natural local accent, never a foreign one.` +
+        ` Sound like a real person talking to a neighbour, not reading: natural, charismatic, ${speechMood(text)}.` +
+        ` Pace: unhurried, with short natural pauses between sentences and softly falling endings; read prices, numbers and phone numbers clearly.${pron}`;
 }
 
+// Текст для голоса: без разметки и значков; сокращения — словами, чтобы голос не читал «TJS» по буквам
+const SAY = {
+    tg: [[/\bTJS\b|(?<![\p{L}])сом\.?(?=\s|,|$)/giu, 'сомонӣ'], [/\$\s?(\d[\d\s]*)/g, '$1 доллар'], [/(\d)\s?\$/g, '$1 доллар'], [/\bUSD\b/g, 'доллар'], [/\bRUB\b|₽/g, 'рубл'], [/м²|м2\b|кв\.\s?м/g, 'метри мураббаъ'], [/(?<![\p{L}])км(?![\p{L}])/gu, 'километр'], [/(?<![\p{L}])ш\.\s?/gu, 'шаҳри '], [/(?<![\p{L}])н\.\s?/gu, 'ноҳияи '], [/№\s?/g, 'рақами ']],
+    ru: [[/\bTJS\b/gi, 'сомони'], [/\$\s?(\d[\d\s]*)/g, '$1 долларов'], [/(\d)\s?\$/g, '$1 долларов'], [/\bUSD\b/g, 'долларов'], [/₽/g, 'рублей'], [/м²|м2\b|кв\.\s?м/g, 'квадратных метров'], [/(?<![\p{L}])км(?![\p{L}])/gu, 'километров'], [/(?<![\p{L}])г\.\s?/gu, 'город '], [/№\s?/g, 'номер ']],
+    uz: [[/\bTJS\b/gi, 'somoniy'], [/\$\s?(\d[\d\s]*)/g, '$1 dollar'], [/(\d)\s?\$/g, '$1 dollar'], [/\bUSD\b/g, 'dollar'], [/m²|m2\b|kv\.\s?m/g, 'kvadrat metr'], [/\bkm\b/g, 'kilometr'], [/№\s?/g, 'raqami ']]
+};
+function sayable(text, lang) { let t = String(text || ''); for (const [re, to] of SAY[lang] || []) t = t.replace(re, to); return t.replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim(); }
 function speechText(raw) {
     return String(raw || '')
         .replace(/<[^>]*>/g, ' ')
@@ -7180,40 +7206,88 @@ function speechText(raw) {
 // Живой голос: OpenAI (gpt-4o-mini-tts) или Gemini TTS (gemini-3.8-flash-tts: таджикский, русский и узбекский — в списке языков).
 // Счёт OpenAI пуст или тот не отвечает — 10 минут сразу идём к Gemini. Оба не смогли — сайт читает голосом телефона.
 // Голос из настроек (мужской/женский, мягкий/глубокий…) — ближайший по характеру голос Gemini.
-const GEMINI_VOICE = { ash: 'Achird', onyx: 'Charon', echo: 'Umbriel', verse: 'Schedar', ballad: 'Sadachbia', coral: 'Vindemiatrix' };
+// Голоса Gemini (пол и характер — по таблице Google Cloud «Gemini-TTS», 02.12.2026): мужские — Achird «Friendly», Charon «Informative»,
+// Sadaltager «Knowledgeable», Umbriel «Easy-going», Schedar «Even», Sadachbia «Lively»; женские — Vindemiatrix «Gentle», Sulafat «Warm»,
+// Zephyr «Bright», Despina «Smooth».
+const GEMINI_VOICE = { ash: 'Achird', onyx: 'Charon', cedar: 'Sadaltager', echo: 'Umbriel', verse: 'Schedar', ballad: 'Sadachbia', coral: 'Vindemiatrix', marin: 'Sulafat', nova: 'Zephyr', sage: 'Despina' };
+// У OpenAI нет этих четырёх имён в старых моделях — ближайшие по характеру
+const OPENAI_VOICE = { cedar: 'cedar', marin: 'marin', nova: 'nova', sage: 'sage' };
 let ttsOpenaiDownUntil = 0;
 async function openaiSpeech(text, lang, voice) {
     const audio = await withTimeout(openai.audio.speech.create({
         model: process.env.TTS_MODEL || 'gpt-4o-mini-tts',
-        voice,
+        voice: OPENAI_VOICE[voice] || voice,
         input: text,
-        instructions: voiceInstructions(lang),
+        instructions: voiceInstructions(lang, voice, text),
         response_format: 'mp3'
     }, HEART_NO_RETRY), 20000);
     return { buf: Buffer.from(await audio.arrayBuffer()), type: 'audio/mpeg' };
 }
+// PCM без заголовка (audio/L16;rate=24000) — оборачиваем в WAV, чтобы его играл любой телефон
+function pcmToWav(pcm, rate = 24000) {
+    const h = Buffer.alloc(44);
+    h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVE', 8); h.write('fmt ', 12);
+    h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+    h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
+    return Buffer.concat([h, pcm]);
+}
+function asWav(b64, mime) {
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.slice(0, 4).toString() === 'RIFF') return { buf, type: 'audio/wav' };
+    if (/pcm|L16/i.test(mime || '')) { const m = /rate=(\d+)/.exec(mime); return { buf: pcmToWav(buf, m ? +m[1] : 24000), type: 'audio/wav' }; }
+    return { buf, type: mime || 'audio/wav' };
+}
+// Gemini TTS. Сначала — запрос из документации Google (models/…:generateContent, стиль в speech_metadata); не принял — прежний (interactions).
+let geminiTtsWay = 'gc';
 async function geminiSpeech(text, lang, voice) {
-    const r = await withTimeout(fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-        method: 'POST',
-        headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            model: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts',
-            input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style: voiceInstructions(lang) }] }] }],
-            response_format: { type: 'audio' },
-            generation_config: { speech_config: [{ voice: GEMINI_VOICE[voice] || 'Achird' }] }
-        })
-    }), 25000);
-    if (!r.ok) { const e = new Error(`Gemini TTS ${r.status}`); e.status = r.status; throw e; }
-    const j = await r.json();
-    const out = (j.steps || []).filter(x => x && x.type === 'model_output').flatMap(x => x.content || []).filter(c => c && c.type === 'audio' && c.data).pop();
-    if (!out) throw new Error('Gemini TTS: нет звука');
-    const buf = Buffer.from(out.data, 'base64');
-    return { buf, type: buf.slice(0, 4).toString() === 'RIFF' ? 'audio/wav' : (out.mime_type || 'audio/wav') };
+    const model = process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
+    const style = voiceInstructions(lang, voice, text), vname = GEMINI_VOICE[voice] || 'Achird';
+    const ways = geminiTtsWay === 'gc' ? ['gc', 'ia'] : ['ia', 'gc'];
+    let last;
+    for (const way of ways) {
+        try {
+            const r = way === 'gc'
+                ? await withTimeout(fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+                    method: 'POST', headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ role: 'user', parts: [{ text, speech_metadata: { style } }] }],
+                        generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: vname } } } }
+                    })
+                }), 25000)
+                : await withTimeout(fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+                    method: 'POST', headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        model,
+                        input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style }] }] }],
+                        response_format: { type: 'audio' },
+                        generation_config: { speech_config: [{ voice: vname }] }
+                    })
+                }), 25000);
+            if (!r.ok) { const e = new Error(`Gemini TTS ${way} ${r.status}`); e.status = r.status; throw e; }
+            const j = await r.json();
+            let data = null, mime = '';
+            if (way === 'gc') {
+                const part = ((((j.candidates || [])[0] || {}).content || {}).parts || []).find(p => p && p.inlineData && p.inlineData.data);
+                if (part) { data = part.inlineData.data; mime = part.inlineData.mimeType || ''; }
+            } else {
+                const out = (j.steps || []).filter(x => x && x.type === 'model_output').flatMap(x => x.content || []).filter(c => c && c.type === 'audio' && c.data).pop();
+                if (out) { data = out.data; mime = out.mime_type || ''; }
+            }
+            if (!data) throw new Error(`Gemini TTS ${way}: нет звука`);
+            geminiTtsWay = way;
+            return asWav(data, mime);
+        } catch (err) {
+            last = err;
+            if (err.status === 429 || err.status >= 500) throw err; // лимит или сбой у Google — другой вид запроса не поможет
+        }
+    }
+    throw last;
 }
 async function speakAny(text, lang, voice, tried) {
     const runs = [];
-    if (openai && Date.now() > ttsOpenaiDownUntil) runs.push(['openai', () => openaiSpeech(text, lang, voice)]);
+    // Gemini — первым: OpenAI закрывает gpt-4o-mini-tts 06.01.2027 (документация OpenAI «Text to speech», 02.12.2026), и он только запасной
     if (geminiKey) runs.push(['gemini', () => geminiSpeech(text, lang, voice)]);
+    if (openai && Date.now() > ttsOpenaiDownUntil && process.env.TTS_OPENAI !== '0') runs.push(['openai', () => openaiSpeech(text, lang, voice)]);
     for (const [name, run] of runs) {
         try {
             aiSpend();
@@ -7233,7 +7307,7 @@ async function handleSpeak(req, res) {
     if (!openai && !geminiKey) return res.status(503).json({ error: 'tts_unavailable' });
     if (speakLimited(req.ip)) return res.status(429).json({ error: 'rate_limited' });
     const lang = ['tg', 'ru', 'uz'].includes(req.body?.lang) ? req.body.lang : 'tg';
-    const text = speechText(req.body?.text);
+    const text = sayable(speechText(req.body?.text), lang);
     const voice = VOICES.has(req.body?.voice) ? req.body.voice : (VOICES.has(process.env.TTS_VOICE) ? process.env.TTS_VOICE : 'ash');
     if (!text) return res.status(400).json({ error: 'empty' });
 
@@ -10828,7 +10902,7 @@ if (require.main === module) {
 
 module.exports = {
     bumpCost, playUpdate, weekOf, isoAdd, streakNow, handleBoard, handleBoardHide, BOARD_MEMO, handleNarxGet, handleNarxGuess, narxOpen, narxSeal, NARX_MEMO, parseRgCards, parseSavdoCards, boardUrl, keywordSpec, pageDescriptionAny, fullText,
-    speakAny, GEMINI_VOICE,
+    speakAny, GEMINI_VOICE, VOICES, voiceInstructions, speechMood, sayable, speechText, pcmToWav, asWav,
     localizeMoney, nbtRatesFor, _setRates: r => { nbtRatesMemo = { at: Date.now(), rates: r }; },
     detach, TTLCache, mixedWhy, OPENAI_CHAT, handleRefClaim, handleRefGet, refCode, refUid, refBadge, REF, districtMatch, districtById, partsRule, resolvePortal, dictSkel, heartPrompt, heartTopicOf, gated, computeGate, rssItems, kunLatin, getNews, handleNews, handleUpload, photoType, handleUploadVideo, handleAvatar, ourVideo, videoCol, handleCoinsClaim, handleCoinsGet, coinSplit, checkSolution,
     priceParts, cheapFlags, ownItems, adPoints, estateSlots, carSlots, partsSlots, tourSlots, goodsSlots, jobSlots, jobExp, pageSpecs, importPhotos, channelImages, postAdToChannel, withSellerStats, SELLER_LINE, ageFromDate, pubFromAge, pubFromDate,
