@@ -176,6 +176,9 @@ const SEARCH_TRIGGER = new RegExp(`${L}(?:нарх|баҳо|цен[аыуе]|с�
 function detectMode(text, category = '') {
     const t = `${category} ${text}`.toLowerCase();
     if (JOBS.test(t) || JOBS_EXACT.test(t.trim())) return 'jobs';
+    // «кор Душанбе», «кор дар Хуҷанд», «ish Toshkent», «работа в Худжанде»: слово «работа» + только город — это поиск вакансий (02.12.2026: шло в разговор)
+    const jc = /^\s*(?:кор|ҷо(?:и|йи)\s+кор|работа|ish)\s+(?:дар|в|во|da|в\s+городе|по)?\s*([^\s?!.,][^?!.,]{1,30}?)\s*[?!.]*$/.exec(String(text || '').toLowerCase());
+    if (jc && cityOf(jc[1]) && kwNorm(jc[1]).split(/\s+/).length <= 3) return 'jobs';
     if (RATES.test(t)) return 'finance';
     if (ADS.test(t)) return 'ads';
     return 'general';
