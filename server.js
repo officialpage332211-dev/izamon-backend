@@ -2298,7 +2298,9 @@ function resetGeminiBreaker() { geminiDownUntil = 0; geminiFails = 0; }
 // «Нет средств» у OpenAI — это не сбой на минуту: пока счёт не пополнят, ждать его каждые 10 минут = 15 секунд зависания у кого-то (02.12.2026)
 const OPENAI_NOCREDIT_MS = Number(process.env.OPENAI_NOCREDIT_MS) || 60 * 60e3;
 let thinkingOk = true;
-const GEMINI_MODELS = [...new Set([GEMINI_MODEL, ...(process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.6-flash').split(',').map(x => x.trim()).filter(Boolean)])];
+// 3.5 Flash-Lite — сразу за основной: 02.12.2026 /diag?aiping=1 — 3.8 Flash «503 high demand», 3.6 Flash не ответил за 15 с, а 3.5 Flash-Lite ответил за 3,8 с
+// (Google в списке моделей советует для новых проектов именно 3.5 Flash-Lite или 3.8 Flash)
+const GEMINI_MODELS = [...new Set([GEMINI_MODEL, 'gemini-3.5-flash-lite', ...(process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.6-flash').split(',').map(x => x.trim()).filter(Boolean)])];
 
 function realSource(uri) {
     try {
@@ -2399,7 +2401,8 @@ async function askGemini(system, userText, useSearch, timeoutMs) {
         } catch (err) {
             lastErr = err;
             // Модель не найдена или перегружена — пробуем запасную.
-            if ((err.status === 404 || geminiBusy(err)) && model !== GEMINI_MODELS[GEMINI_MODELS.length - 1]) continue;
+            // Модель зависла — тоже к запасной (иначе человек ждёт впустую, а лёгкая модель рядом отвечает за 3–4 с)
+            if ((err.status === 404 || geminiBusy(err) || /timeout/i.test(String(err.message))) && model !== GEMINI_MODELS[GEMINI_MODELS.length - 1]) continue;
             if (!geminiBusy(err)) noteGeminiFailure(err);
             throw err;
         }
