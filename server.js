@@ -10535,6 +10535,42 @@ async function handleDiag(req, res) {
         const full = req.query.full === '1' ? html.split('class="iz-lc"').slice(1, 4).map(c => c.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 400)) : undefined;
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), ask: String(req.query.ask).slice(0, 200), lang: askLang, ms: Date.now() - t0, times, aiToday: aiUsed, aiLimit: AI_DAY_LIMIT, warn: (html.match(/iz-lc-warn/g) || []).length, mix: mixedWhy(html.replace(/<[^>]*>/g, ' '), askLang) || undefined, wiki: WIKI_LAST, pic: /iz-wpic/.test(html), view: out && out.view || null, provider: out && out.provider || null, cards: urls.length, imgs: (html.match(/<div class="iz-lc-img"[^>]*><img /g) || []).length, hosts: urls.map(u => hostOf(u)), titles: titles.slice(0, 12), places: places.slice(0, 12), prices: prices.slice(0, 12), full, hrefs: req.query.full === '1' ? [...html.matchAll(/href="([^"]+)"/g)].map(m => m[1]).slice(-8) : undefined, tail: req.query.full === '1' ? html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(-400) : undefined, html: req.query.html === '1' ? html.slice(0, 60000) : undefined, text: urls.length ? undefined : html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 300) });
     }
+    // /diag?msgtest=1: «Паём» на настоящей базе — пробная переписка (продавец и покупатель «diag-…»), сообщение с предоплатой,
+    // счётчик непрочитанного, отзыв, жалоба; в конце всё пробное удаляется
+    if (req.query?.msgtest === '1') {
+        const t = { version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), threads: await tableReady('chat_threads'), messages: await tableReady('chat_messages'), reviews: await tableReady('reviews'), reports: await tableReady('chat_reports') };
+        let tid = null;
+        try {
+            const th = await sb('chat_threads', { method: 'POST', body: { ad_id: 0, ad_title: 'diag', seller_id: 'diag-seller', buyer_id: 'diag-buyer', buyer_name: 'diag' }, prefer: 'return=representation' });
+            tid = th && th[0] && th[0].id; t.thread = !!tid;
+            const text = msgClean('Салом https://x.tj пешпардохт 100');
+            const m = await sb('chat_messages', { method: 'POST', body: { thread_id: tid, sender_id: 'diag-buyer', body: text, warn: MSG_WARN.test(text) }, prefer: 'return=representation' });
+            t.message = !!(m && m[0] && m[0].warn === true && !/https/.test(m[0].body));
+            await sb(`chat_threads?id=eq.${tid}`, { method: 'PATCH', body: { seller_unread: 1, last_text: 'diag', last_at: new Date().toISOString() }, prefer: 'return=minimal' });
+            const back = await sb(`chat_threads?select=id,seller_unread&or=(buyer_id.eq.diag-buyer,seller_id.eq.diag-seller)&order=last_at.desc&limit=5`);
+            t.inbox = !!(back && back.some(r => r.id === tid && r.seller_unread === 1));
+            await sb('chat_messages', { method: 'POST', body: { thread_id: tid, sender_id: 'diag-seller', body: 'ҳа' }, prefer: 'return=minimal' });
+            const after = await sb(`chat_messages?select=id&thread_id=eq.${tid}&id=gt.${m[0].id}&order=id.asc`);
+            t.after = !!(after && after.length === 1);
+            await sb('reviews?on_conflict=thread_id', { method: 'POST', body: { seller_id: 'diag-seller', author_id: 'diag-buyer', thread_id: tid, stars: 4 }, prefer: 'resolution=merge-duplicates,return=minimal' });
+            await sb('reviews?on_conflict=thread_id', { method: 'POST', body: { seller_id: 'diag-seller', author_id: 'diag-buyer', thread_id: tid, stars: 5 }, prefer: 'resolution=merge-duplicates,return=minimal' });
+            const rv = await sb('reviews?select=stars&seller_id=eq.diag-seller');
+            t.review = !!(rv && rv.length === 1 && rv[0].stars === 5);
+            await sb('chat_reports', { method: 'POST', body: { thread_id: tid, reporter_id: 'diag-buyer', reason: 'other' }, prefer: 'return=minimal' });
+            t.report = true;
+        } catch (err) { t.error = scrub(err.message); }
+        try {
+            if (tid) {
+                await sb(`chat_reports?thread_id=eq.${tid}&reporter_id=eq.diag-buyer`, { method: 'DELETE', prefer: 'return=minimal' });
+                await sb(`reviews?thread_id=eq.${tid}&seller_id=eq.diag-seller`, { method: 'DELETE', prefer: 'return=minimal' });
+                await sb(`chat_threads?id=eq.${tid}&seller_id=eq.diag-seller`, { method: 'DELETE', prefer: 'return=minimal' }); // сообщения удалятся вместе с перепиской
+                const left = await sb(`chat_messages?select=id&thread_id=eq.${tid}`);
+                t.cleanup = !(left && left.length);
+            }
+        } catch (err) { t.cleanupError = scrub(err.message); }
+        t.ok = !!(t.thread && t.message && t.inbox && t.after && t.review && t.report && t.cleanup);
+        return res.json({ date: todayTJ().iso, msg_test: t });
+    }
     // /diag?orders=1: проверка таблиц заявок на настоящей базе. Пишет одну пробную строку (заявка с номером 0 и продавцом «diag») и сразу её удаляет.
     if (req.query?.orders === '1') {
         const t = { version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), ordersTable: await tableReady('orders'), sellerTgTable: await tableReady('seller_tg') };
