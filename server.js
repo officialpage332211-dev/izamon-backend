@@ -7466,16 +7466,21 @@ async function withSellerStats(rows) {
 // all — все слова запроса должны найтись (поиск по ключевым словам), иначе хватает одного
 async function searchAds(q, limit = 5, all = false) {
     if (!adsOn()) return [];
-    const words = [...new Set(norm(String(q || '')).split(' ').filter(w => w.length >= 3))].slice(0, 4);
+    // 03.12.2026: город — не совпадение по смыслу. «замин ва тиҷоратӣ Душанбе» находило «Абой» и «Сумку» только потому, что
+    // они в Душанбе. Теперь город лишь сужает место, а совпасть должно название или описание.
+    const all0 = [...new Set(norm(String(q || '')).split(' ').filter(w => w.length >= 3))];
+    const cityWords = all0.filter(w => cityOf(w));
+    const words = all0.filter(w => !cityOf(w) && !/^(?:ва|дар|барои|для|или|and|the|uchun)$/.test(w)).slice(0, 4);
     if (!words.length) return [];
-    const conds = words.flatMap(w => ['title', 'description', 'location'].map(f => `${f}.ilike.*${w}*`));
+    const conds = words.flatMap(w => ['title', 'description'].map(f => `${f}.ilike.*${w}*`));
     const rows = await sb(`ads?select=${await adFields()}&status=eq.active&created_at=gte.${encodeURIComponent(adsSince())}&order=created_at.desc&limit=40&or=(${encodeURIComponent(conds.join(','))})`);
     return (rows || [])
         .map(a => {
-            const hay = `${a.title} ${a.description} ${a.location}`.toLowerCase();
-            return { a, score: words.filter(w => hay.includes(w)).length };
+            const hay = norm(`${a.title} ${a.description}`);
+            const loc = norm(a.location || '');
+            return { a, score: words.filter(w => hay.includes(w)).length, here: !cityWords.length || cityWords.some(c => cityOf(loc) === cityOf(c)) };
         })
-        .filter(x => (all ? x.score === words.length : x.score > 0) && !itemForbidden(x.a, 'ads'))
+        .filter(x => x.here && (all ? x.score === words.length : x.score > 0) && !itemForbidden(x.a, 'ads'))
         .sort((x, y) => y.score - x.score)
         .slice(0, limit)
         .map(x => x.a);
