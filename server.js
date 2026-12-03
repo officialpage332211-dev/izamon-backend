@@ -10650,7 +10650,10 @@ async function handleDiag(req, res) {
         const t0 = Date.now();
         let out = null;
         const times = {};
-        await handleChat({ __times: times, body: { prompt: String(req.query.ask).slice(0, 200), lang: askLang, city: req.query.city, pmin: req.query.pmin, pmax: req.query.pmax, page: req.query.page, room: req.query.room, heartTopic: req.query.heartTopic, migc: req.query.migc, sci: req.query.sci }, ip: 'diag-' + Math.random(), headers: {}, query: {} }, { status() { return this; }, json(b) { out = b; return this; } });
+        // &mod=h|s|i — запрос раздела ровно как с сайта («7. Кишоварзӣ - Техникаи кишоварзӣ» → [MODULE: HYBRID_SYNC_PLATFORM] …)
+        const MODS = { h: 'HYBRID_SYNC_PLATFORM', s: 'LOCAL_SERVICE_CARD', i: 'AI_EXPERT_INFO' };
+        const askText = MODS[req.query.mod] ? `[Lang: ${askLang}] [MODULE: ${MODS[req.query.mod]}] Выдай данные по теме "${String(req.query.ask).slice(0, 120)}".` : String(req.query.ask).slice(0, 200);
+        await handleChat({ __times: times, body: { prompt: askText, lang: askLang, city: req.query.city, pmin: req.query.pmin, pmax: req.query.pmax, page: req.query.page, room: req.query.room, heartTopic: req.query.heartTopic, migc: req.query.migc, sci: req.query.sci }, ip: 'diag-' + Math.random(), headers: {}, query: {} }, { status() { return this; }, json(b) { out = b; return this; } });
         const html = String(out && out.answer || '');
         const urls = [...html.matchAll(/<a class="iz-lc-a" href="([^"]+)"/g)].map(m => m[1]);
         const titles = [...html.matchAll(/<div class="iz-lc-t">([^<]*)<\/div>/g)].map(m => m[1]);
