@@ -51,6 +51,7 @@ app.use('/api/stt', express.raw({ type: () => true, limit: '6mb' }));
 // фото объявления: сайт сам сжимает до JPEG ~1280px, сюда приходит готовый файл (до 1 МБ)
 app.use('/api/upload', express.raw({ type: () => true, limit: '1mb' }));
 app.use('/api/avatar', express.raw({ type: t => !/json/i.test(String(t.headers && t.headers['content-type'] || '')), limit: '1mb' }));
+app.use('/api/banner', express.raw({ type: t => !/json/i.test(String(t.headers && t.headers['content-type'] || '')), limit: '1mb' }));
 app.use(express.json({ limit: '20kb' }));
 
 const geminiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
@@ -7651,7 +7652,8 @@ async function getUser(req) {
         const u = r.ok ? await r.json() : null;
         const md = (u && u.user_metadata) || {};
         const ava = [md.iz_avatar, md.avatar_url, md.picture].find(x => typeof x === 'string' && /^https:\/\/[^\s"'<>]{8,500}$/.test(x)) || null;
-        const user = u && u.id ? { id: String(u.id), email: u.email || null, name: md.full_name || md.name || null, avatar: md.iz_avatar === '' ? null : ava, since: u.created_at || null } : null;
+        const user = u && u.id ? { id: String(u.id), email: u.email || null, name: md.full_name || md.name || null, avatar: md.iz_avatar === '' ? null : ava, since: u.created_at || null,
+            banner: typeof md.iz_banner === 'string' && /^https:\/\/[^\s"'<>]{8,500}$/.test(md.iz_banner) ? md.iz_banner : null } : null;
         userCache.set(token, user, 5 * MIN);
         return user;
     } catch (err) {
@@ -7846,7 +7848,10 @@ app.post('/api/upload', handleUpload);
 
 // Фото профиля: POST /api/avatar (тело — JPEG/WebP до 1 МБ, любой вошедший). Хранится там же, где фото объявлений
 // (ad-photos/avatars/…), адрес — в профиле Supabase (user_metadata.iz_avatar). POST /api/avatar с JSON { remove: true } — убрать фото.
-async function handleAvatar(req, res) {
+// Обложка кабинета (03.12.2026): POST /api/banner — то же, что фото профиля, но в user_metadata.iz_banner и папке banners/.
+function handleAvatar(req, res) { return handlePic(req, res, 'avatar'); }
+function handleBanner(req, res) { return handlePic(req, res, 'banner'); }
+async function handlePic(req, res, kind) {
     if (uploadLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
     if (!adsOn()) return res.status(503).json({ ok: false, error: 'store_off' });
     const user = await getUser(req);
@@ -7858,7 +7863,7 @@ async function handleAvatar(req, res) {
             if (!type) return res.status(400).json({ ok: false, error: 'bad_image' });
             if (req.body.length < 1000) return res.status(400).json({ ok: false, error: 'too_small' });
             await ensurePhotoBucket();
-            const name = `avatars/${String(user.id).replace(/[^a-z0-9-]/gi, '').slice(0, 40)}/${Date.now().toString(36)}-${crypto.randomBytes(5).toString('hex')}.${type === 'image/webp' ? 'webp' : 'jpg'}`;
+            const name = `${kind === 'banner' ? 'banners' : 'avatars'}/${String(user.id).replace(/[^a-z0-9-]/gi, '').slice(0, 40)}/${Date.now().toString(36)}-${crypto.randomBytes(5).toString('hex')}.${type === 'image/webp' ? 'webp' : 'jpg'}`;
             const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${PHOTO_BUCKET}/${name}`, {
                 method: 'POST', headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': type, 'Cache-Control': 'max-age=31536000', 'x-upsert': 'false' }, body: req.body
             }), 15000);
@@ -7866,15 +7871,16 @@ async function handleAvatar(req, res) {
             url = `${SB_URL()}/storage/v1/object/public/${PHOTO_BUCKET}/${name}`;
         }
         const u = await authAdmin(user.id);
-        await authAdmin(user.id, 'PUT', { user_metadata: { ...((u && u.user_metadata) || {}), iz_avatar: url } });
+        await authAdmin(user.id, 'PUT', { user_metadata: { ...((u && u.user_metadata) || {}), [kind === 'banner' ? 'iz_banner' : 'iz_avatar']: url } });
         for (const [k, e] of userCache.map) if (e.value && e.value.id === user.id) userCache.map.delete(k);
-        return res.json({ ok: true, avatar: url || null });
+        return res.json({ ok: true, [kind]: url || null });
     } catch (err) {
-        console.warn(`[avatar Сбой]: ${err.message}`);
+        console.warn(`[${kind} Сбой]: ${err.message}`);
         return res.status(503).json({ ok: false, error: 'store_failed' });
     }
 }
 app.post('/api/avatar', handleAvatar);
+app.post('/api/banner', handleBanner);
 
 // Видео объявления: до 60 секунд и до 40 МБ (mp4 / mov / webm). Файл большой — сайт грузит его прямо в хранилище
 // по одноразовой ссылке (POST /api/upload/video → { upload, url }), а не через наш сервер.
