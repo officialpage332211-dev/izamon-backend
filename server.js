@@ -10691,6 +10691,30 @@ async function handleDiag(req, res) {
         }
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), lang: l, out });
     }
+    // Обход разделов (03.12.2026): каждый пункт главной — тем же запросом, что шлёт сайт; коротко — сколько карточек, откуда, первые заголовки, время.
+    // &from=0&n=10 — порциями, чтобы не упереться во время ответа. Только для проверки владельцем.
+    if (req.query?.sections) {
+        const ITEMS = [["1. Истиқомат ва амвол", "Фурӯши хона", "HYBRID_SYNC_PLATFORM"], ["1. Истиқомат ва амвол", "Иҷора", "HYBRID_SYNC_PLATFORM"], ["1. Истиқомат ва амвол", "Замин ва тиҷоратӣ", "HYBRID_SYNC_PLATFORM"], ["2. Нақлиёт ва сафар", "Мошин", "HYBRID_SYNC_PLATFORM"], ["2. Нақлиёт ва сафар", "Чипта", "LOCAL_SERVICE_CARD"], ["2. Нақлиёт ва сафар", "Сафар", "AI_EXPERT_INFO"], ["2. Нақлиёт ва сафар", "Қисми эҳтиётӣ", "HYBRID_SYNC_PLATFORM"], ["2. Нақлиёт ва сафар", "Такси", "LOCAL_SERVICE_CARD"], ["3. Бозор ва молу ашё", "Мебел", "HYBRID_SYNC_PLATFORM"], ["3. Бозор ва молу ашё", "Либос", "LOCAL_SERVICE_CARD"], ["3. Бозор ва молу ашё", "Техника", "HYBRID_SYNC_PLATFORM"], ["3. Бозор ва молу ашё", "Телефон", "AI_EXPERT_INFO"], ["3. Бозор ва молу ашё", "Тӯҳфа ва гул", "HYBRID_SYNC_PLATFORM"], ["3. Бозор ва молу ашё", "Хӯрокворӣ", "HYBRID_SYNC_PLATFORM"], ["3. Бозор ва молу ашё", "Барои кӯдакон", "HYBRID_SYNC_PLATFORM"], ["3. Бозор ва молу ашё", "Масолеҳи сохтмонӣ", "HYBRID_SYNC_PLATFORM"], ["3. Бозор ва молу ашё", "Барои хона", "HYBRID_SYNC_PLATFORM"], ["3. Бозор ва молу ашё", "Китоб", "HYBRID_SYNC_PLATFORM"], ["3. Бозор ва молу ашё", "Аз Чин", "HYBRID_SYNC_PLATFORM"], ["4. Рӯзмарра", "Дорухона", "AI_EXPERT_INFO"], ["4. Рӯзмарра", "Ошхона", "AI_EXPERT_INFO"], ["4. Рӯзмарра", "Духтур ва клиника", "AI_EXPERT_INFO"], ["4. Рӯзмарра", "Почта ва карго", "AI_EXPERT_INFO"], ["5. Молия ва тиҷорат", "Қурби асъор", "AI_EXPERT_INFO"], ["5. Молия ва тиҷорат", "Кор ва шуғл", "HYBRID_SYNC_PLATFORM"], ["6. Маориф ва илм", "Забон", "LOCAL_SERVICE_CARD"], ["6. Маориф ва илм", "Курси IT", "HYBRID_SYNC_PLATFORM"], ["6. Маориф ва илм", "Мактаби ронандагӣ", "AI_EXPERT_INFO"], ["6. Маориф ва илм", "Омӯзгори хусусӣ", "HYBRID_SYNC_PLATFORM"], ["6. Маориф ва илм", "Кӯдакистон", "AI_EXPERT_INFO"], ["6. Маориф ва илм", "Курси касбӣ", "HYBRID_SYNC_PLATFORM"], ["6. Маориф ва илм", "Илм ва табиат", "AI_EXPERT_INFO"], ["7. Кишоварзӣ", "Чорводорӣ", "AI_EXPERT_INFO"], ["7. Кишоварзӣ", "Ҳосил", "AI_EXPERT_INFO"], ["7. Кишоварзӣ", "Байтор", "AI_EXPERT_INFO"], ["7. Кишоварзӣ", "Хӯроки чорво", "HYBRID_SYNC_PLATFORM"], ["7. Кишоварзӣ", "Техникаи кишоварзӣ", "HYBRID_SYNC_PLATFORM"], ["8. Хизматрасонӣ", "Усто ба хона", "HYBRID_SYNC_PLATFORM"], ["8. Хизматрасонӣ", "Автомеханик", "HYBRID_SYNC_PLATFORM"], ["8. Хизматрасонӣ", "Сартарошхонаи мардона", "AI_EXPERT_INFO"], ["8. Хизматрасонӣ", "Тозакунӣ", "HYBRID_SYNC_PLATFORM"], ["8. Хизматрасонӣ", "Тозакунии кимиёвӣ", "HYBRID_SYNC_PLATFORM"], ["8. Хизматрасонӣ", "Дӯзандагӣ", "HYBRID_SYNC_PLATFORM"], ["8. Хизматрасонӣ", "Ҳуқуқшинос ва нотариус", "AI_EXPERT_INFO"], ["8. Хизматрасонӣ", "Тарҷумон", "HYBRID_SYNC_PLATFORM"], ["8. Хизматрасонӣ", "Хизмати тӯй", "HYBRID_SYNC_PLATFORM"], ["9. Муҳоҷират", "Пеш аз сафар", "AI_EXPERT_INFO"], ["9. Муҳоҷират", "Эълони ҷалб", "AI_EXPERT_INFO"], ["9. Муҳоҷират", "Пул ба хона", "AI_EXPERT_INFO"], ["9. Муҳоҷират", "Мушкил дорам", "AI_EXPERT_INFO"]];
+        const from = Math.max(0, Number(req.query.from) || 0), n = Math.min(12, Math.max(1, Number(req.query.n) || 10));
+        const pick = ITEMS.slice(from, from + n), out = [];
+        const one = async ([portal, item, mod]) => {
+            const t0 = Date.now(); let r = null;
+            const verb = mod === 'AI_EXPERT_INFO' ? 'Дай прямой и точный ответ по теме' : mod === 'HYBRID_SYNC_PLATFORM' ? 'Интегрируй рыночные данные и выдай гибридный анализ для' : 'Выдай предложения по запросу';
+            try {
+                await handleChat({ __times: {}, body: { prompt: `[Lang: tg] [MODULE: ${mod}] ${verb} "${portal} - ${item}".`, lang: 'tg' }, ip: 'diag-' + Math.random(), headers: {}, query: {} },
+                    { status() { return this; }, json(b) { r = b; return this; } });
+            } catch (e) { r = { error: String(e.message || e) }; }
+            const html = String(r && r.answer || '');
+            const hosts = {}; for (const m of html.matchAll(/<a class="iz-lc-a" href="https?:\/\/(?:www\.)?([^/"]+)/g)) hosts[m[1]] = (hosts[m[1]] || 0) + 1;
+            const titles = [...html.matchAll(/<div class="iz-lc-t">([^<]*)<\/div>/g)].map(m => m[1]);
+            const text = html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            out.push({ i: ITEMS.indexOf(pick.find(x => x[1] === item)), item, mod: mod[0], ms: Date.now() - t0, cards: titles.length, hosts, t: titles.slice(0, 3).map(x => x.slice(0, 50)),
+                len: text.length, head: titles.length ? undefined : text.slice(0, 160), err: r && r.error ? String(r.error).slice(0, 100) : undefined });
+        };
+        for (let k = 0; k < pick.length; k += 3) await Promise.all(pick.slice(k, k + 3).map(one));
+        out.sort((a, b) => a.i - b.i);
+        return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), total: ITEMS.length, from, n: pick.length, aiToday: aiUsed, aiLimit: AI_DAY_LIMIT, items: out });
+    }
     if (typeof req.query?.ask === 'string' && req.query.ask.trim()) {
         const askLang = ['tg', 'ru', 'uz'].includes(req.query.lang) ? req.query.lang : 'ru';
         const t0 = Date.now();
