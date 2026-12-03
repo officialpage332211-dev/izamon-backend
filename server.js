@@ -8449,6 +8449,70 @@ async function handleStatsMe(req, res) {
         return res.json({ ok: true, views: (Number(s.v) || 0) + p.v, contacts: (Number(s.c) || 0) + p.c, since: s.since || null });
     } catch (err) { return res.status(500).json({ ok: false }); }
 }
+// ---------------------------------------------------------------------------
+// Страница продавца для покупателей (03.12.2026): по ключу продавца (тот же, что data-sk у карточки).
+// Отдаём только то, что и так видно в объявлениях: имя, город, с какого времени, фото и обложку, оценку,
+// число и список действующих объявлений, ссылки для связи (номер — тот же, что в объявлениях). Почту, монеты,
+// статистику и другие личные данные — никогда.
+// ---------------------------------------------------------------------------
+const SELLER_KEYS = { at: 0, map: null, p: null };
+async function sellerByKey(key) {
+    if (!SELLER_KEYS.map || Date.now() - SELLER_KEYS.at > 10 * MIN) {
+        if (!SELLER_KEYS.p) SELLER_KEYS.p = (async () => {
+            const rows = await sb('sellers?select=user_id&limit=5000') || [];
+            const map = new Map(); for (const r of rows) if (r.user_id) map.set(sellerKey(r.user_id), String(r.user_id));
+            SELLER_KEYS.map = map; SELLER_KEYS.at = Date.now();
+        })().finally(() => { SELLER_KEYS.p = null; });
+        await SELLER_KEYS.p;
+    }
+    return SELLER_KEYS.map.get(key) || '';
+}
+const sellerPageLimited = makeLimiter(40);
+const SELLER_PAGE = new Map(); // key → { at, body }
+async function handleSellerPage(req, res) {
+    if (!adsOn()) return res.status(503).json({ ok: false, error: 'off' });
+    if (sellerPageLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
+    const key = String(req.params.key || '');
+    if (!/^[0-9a-f]{12}$/.test(key)) return res.status(400).json({ ok: false, error: 'bad_key' });
+    const hit = SELLER_PAGE.get(key);
+    if (hit && Date.now() - hit.at < 60e3) return res.json(hit.body);
+    try {
+        let owner = await sellerByKey(key);
+        if (!owner) { SELLER_KEYS.at = 0; owner = await sellerByKey(key); } // новый продавец — список заново
+        if (!owner) return res.status(404).json({ ok: false, error: 'not_found' });
+        const [seller, u, ads, rv] = await Promise.all([
+            getSeller(owner),
+            authAdmin(owner).catch(() => null),
+            sb(`ads?select=id,created_at,title,price,currency,location,image_url&owner=eq.${encodeURIComponent(owner)}&status=eq.active&created_at=gte.${encodeURIComponent(adsSince())}&order=created_at.desc&limit=40`).catch(() => []),
+            tableReady('reviews').then(ok => ok ? sb(`reviews?select=stars&seller_id=eq.${encodeURIComponent(owner)}&limit=500`) : []).catch(() => [])
+        ]);
+        if (!seller) return res.status(404).json({ ok: false, error: 'not_found' });
+        const md = (u && u.user_metadata) || {}, am = (u && u.app_metadata) || {};
+        const pic = v => typeof v === 'string' && /^https:\/\/[^\s"'<>]{8,500}$/.test(v) ? v : null;
+        const c = contactsOf(am), phone = String(seller.phone || '').replace(/[^\d+]/g, '');
+        const stars = (rv || []).map(r => Number(r.stars) || 0).filter(Boolean);
+        const body = {
+            ok: true, key,
+            name: String(seller.name || '').slice(0, 60), city: String(seller.city || '').slice(0, 60),
+            since: (u && u.created_at) || null,
+            avatar: md.iz_avatar === '' ? null : pic(md.iz_avatar) || pic(md.avatar_url) || pic(md.picture),
+            banner: pic(md.iz_banner),
+            rating: { avg: stars.length ? Math.round(stars.reduce((a, b) => a + b, 0) / stars.length * 10) / 10 : 0, count: stars.length },
+            // ссылки для кнопок; на странице номер и ники не пишем — только значки
+            links: {
+                tel: /^\+?\d{9,15}$/.test(phone) ? phone : null,
+                wa: (c.wa || phone || '').replace(/\D/g, '') || null,
+                tg: c.tg || null, ig: c.ig || null
+            },
+            ads: (ads || []).map(a => ({ id: a.id, title: String(a.title || '').slice(0, 90), price: a.price || null, currency: a.currency || '', location: String(a.location || '').slice(0, 40), image: pic(a.image_url), at: a.created_at }))
+        };
+        if (body.links.wa && body.links.wa.length === 9) body.links.wa = '992' + body.links.wa; // местный номер без кода страны
+        if (SELLER_PAGE.size > 500) SELLER_PAGE.clear();
+        SELLER_PAGE.set(key, { at: Date.now(), body });
+        return res.json(body);
+    } catch (err) { console.warn(`[seller page]: ${err.message}`); return res.status(503).json({ ok: false, error: 'unavailable' }); }
+}
+app.get('/api/seller/p/:key', handleSellerPage);
 app.post('/api/ads/:id/seen', handleAdSeen);
 app.get('/api/stats/me', handleStatsMe);
 // ---------------------------------------------------------------------------
