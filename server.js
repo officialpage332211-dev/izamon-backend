@@ -10290,6 +10290,12 @@ const DIAG_TOPICS = {
 async function handleDiag(req, res) {
     if (process.env.DIAG_KEY && req.query?.k !== process.env.DIAG_KEY) return res.status(403).json({ error: 'forbidden' });
     if (diagLimited(req.ip)) return res.status(429).json({ error: 'rate_limited' });
+    // Значки банков (03.12.2026): что нашлось на сайтах банков; &b64=1 — с самими картинками (для проверки вида)
+    if (req.query?.banklogos) {
+        const out = {};
+        await Promise.all(BANK_LOGO_HOSTS.map(async h => { const v = await bankLogo(h); out[h] = v.miss ? null : { type: v.type, size: v.buf.length, src: v.src, ...(req.query.b64 ? { b64: v.buf.toString('base64') } : {}) }; }));
+        return res.json({ ok: true, found: Object.values(out).filter(Boolean).length, of: BANK_LOGO_HOSTS.length, logos: out });
+    }
     // Аудит площадок объявлений (26.11.2026): robots.txt и правила сайта — можно ли показывать их объявления со ссылкой.
     // Только заранее известные адреса; отдаём текст robots.txt и отрывки правил со словами про копирование/сбор данных.
     // Контакты площадок для партнёрства (26.11.2026): опубликованные на их сайтах Telegram, WhatsApp, Instagram, телефоны, почта
@@ -10892,6 +10898,88 @@ async function handleDiag(req, res) {
     return res.json(out);
 }
 
+// Значки банков для «Бонк ва банкомат» (03.12.2026): берём значок с официального сайта самого банка
+// (адреса сайтов — из списка Национального банка Таджикистана: https://nbt.tj/en/banking_system/banks.php).
+// Ищем на главной странице <link rel="apple-touch-icon" / "icon"> (самый крупный, без SVG), иначе /apple-touch-icon.png и /favicon.ico.
+// Только PNG / JPEG / ICO / WebP / GIF до 300 КБ; храним в памяти 7 дней (неудача — 6 часов). Нет значка — сайт показывает букву.
+const BANK_LOGO_HOSTS = ['orienbank.com', 'amonatbonk.tj', 'eskhata.com', 'tawhidbank.tj', 'icb.tj', 'dbt.tj', 'tejaratbank.tj', 'activbank.tj', 'arvand.tj',
+    'spitamenbank.tj', 'ibt.tj', 'cbt.tj', 'alif.tj', 'ssb.tj', 'dc.tj', 'freedombank.tj', 'humo.tj', 'vasl.tj'];
+const bankLogoCache = new Map();
+const bankLogoWait = new Map();
+function imageKind(buf) {
+    if (buf.length < 8) return '';
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+    if (buf[0] === 0xff && buf[1] === 0xd8) return 'image/jpeg';
+    if (buf[0] === 0 && buf[1] === 0 && buf[2] === 1 && buf[3] === 0) return 'image/x-icon';
+    if (buf.slice(0, 4).toString() === 'RIFF' && buf.slice(8, 12).toString() === 'WEBP') return 'image/webp';
+    if (buf.slice(0, 3).toString() === 'GIF') return 'image/gif';
+    return '';
+}
+async function fetchImage(startUrl, ms = 9000) {
+    let url = startUrl;
+    for (let hop = 0; hop < 4; hop++) {
+        const u = await assertPublicUrl(url);
+        const r = await fetch(u.href, { redirect: 'manual', signal: AbortSignal.timeout(ms), headers: { 'User-Agent': 'iZamoNBot/1.0 (+https://izamon.vercel.app)', Accept: 'image/*' } });
+        const loc = r.headers.get('location');
+        if (r.status >= 300 && r.status < 400 && loc) { url = new URL(loc, u).href; continue; }
+        if (!r.ok) throw new Error('http ' + r.status);
+        if (Number(r.headers.get('content-length') || 0) > 300000) throw new Error('too big');
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length > 300000) throw new Error('too big');
+        const type = imageKind(buf);
+        if (!type) throw new Error('not image');
+        return { buf, type, src: u.href };
+    }
+    throw new Error('redirects');
+}
+async function bankLogoFetch(host) {
+    const base = 'https://' + host + '/';
+    const cands = [];
+    try {
+        const { html, url } = await fetchPage(base, { cap: 800000, timeoutMs: 12000 });
+        for (const m of String(html).matchAll(/<link\b[^>]*>/gi)) {
+            const tag = m[0];
+            const rel = (/\brel\s*=\s*["']?([^"'>]+)/i.exec(tag) || [])[1] || '';
+            if (!/icon/i.test(rel) || /mask-icon/i.test(rel)) continue;
+            const href = ((/\bhref\s*=\s*"([^"]+)"/i.exec(tag) || /\bhref\s*=\s*'([^']+)'/i.exec(tag) || /\bhref\s*=\s*([^\s>]+)/i.exec(tag) || [])[1] || '').replace(/&amp;/g, '&');
+            if (!href || /\.svg(\?|$)/i.test(href) || /^data:/i.test(href)) continue;
+            let abs; try { abs = new URL(href, url || base); } catch (e) { continue; }
+            if (abs.protocol !== 'https:') continue;
+            const size = Number((/\bsizes\s*=\s*["']?(\d+)/i.exec(tag) || [])[1] || 0);
+            cands.push({ href: abs.href, score: (/apple-touch/i.test(rel) ? 400 : 0) + Math.min(size, 512) + (/\.png(\?|$)/i.test(abs.href) ? 20 : 0) });
+        }
+    } catch (e) { /* главная не открылась — пробуем стандартные адреса */ }
+    cands.sort((a, b) => b.score - a.score);
+    const tries = [...new Set([...cands.map(c => c.href), base + 'apple-touch-icon.png', base + 'favicon.ico'])].slice(0, 5);
+    for (const u of tries) {
+        try { const im = await fetchImage(u); if (im.buf.length >= 100) return im; } catch (e) { /* следующий */ }
+    }
+    return null;
+}
+async function bankLogo(host) {
+    const c = bankLogoCache.get(host);
+    if (c && Date.now() - c.t < (c.miss ? 6 * 3600e3 : 7 * 24 * 3600e3)) return c;
+    if (bankLogoWait.has(host)) return bankLogoWait.get(host);
+    const p = bankLogoFetch(host).then(im => {
+        const v = im ? { t: Date.now(), type: im.type, buf: im.buf, src: im.src } : { t: Date.now(), miss: true };
+        bankLogoCache.set(host, v); return v;
+    }).catch(() => { const v = { t: Date.now(), miss: true }; bankLogoCache.set(host, v); return v; })
+      .finally(() => bankLogoWait.delete(host));
+    bankLogoWait.set(host, p);
+    return p;
+}
+async function handleBankLogo(req, res) {
+    const host = String(req.query?.d || '').toLowerCase();
+    if (!BANK_LOGO_HOSTS.includes(host)) return res.status(400).json({ error: 'unknown bank' });
+    const v = await bankLogo(host);
+    if (v.miss) { res.set('Cache-Control', 'public, max-age=3600'); return res.status(404).json({ error: 'no logo' }); }
+    res.set('Content-Type', v.type);
+    res.set('Cache-Control', 'public, max-age=604800');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    return res.send(v.buf);
+}
+app.get('/api/banklogo', handleBankLogo);
 app.get('/diag', handleDiag);
 
 // Проверка состояния и «будильник» для бесплатного хостинга. Ключи не показываются.
