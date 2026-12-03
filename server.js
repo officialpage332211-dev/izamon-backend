@@ -7756,7 +7756,9 @@ async function handleMe(req, res) {
                 tgLinked = !!(rows && rows[0] && rows[0].chat_id);
             } catch (err) { tgLinked = false; }
         }
-        return res.json({ ok: true, user, seller, tgLinked });
+        let contacts = {};
+        if (seller) { try { const u = await authAdmin(user.id); contacts = contactsOf(u && u.app_metadata); } catch (e) { contacts = {}; } }
+        return res.json({ ok: true, user, seller, tgLinked, contacts });
     } catch (err) {
         return res.json({ ok: true, user, seller: null });
     }
@@ -8834,6 +8836,62 @@ async function handleIgDeauth(req, res) {
     return res.json({ url: `${igSite()}/privacy.html`, confirmation_code: code });
 }
 app.get('/api/ig/me', handleIgMe);
+// Контакты продавца (03.12.2026): свой WhatsApp, Telegram и Instagram — для покупателей (app_metadata.iz_contacts).
+// Пустое значение — убрать. Только формат: номер 9–15 цифр, @ник Telegram (5–32), @ник Instagram (1–30).
+function contactsOf(md) {
+    const c = md && md.iz_contacts && typeof md.iz_contacts === 'object' ? md.iz_contacts : {};
+    const out = {};
+    if (/^\+?\d{9,15}$/.test(c.wa || '')) out.wa = c.wa;
+    if (/^[A-Za-z0-9_]{5,32}$/.test(c.tg || '')) out.tg = c.tg;
+    if (/^[A-Za-z0-9._]{1,30}$/.test(c.ig || '')) out.ig = c.ig;
+    return out;
+}
+function contactClean(k, v) {
+    v = String(v == null ? '' : v).trim();
+    if (!v) return '';
+    if (k === 'wa') { v = v.replace(/[\s()\-]/g, ''); return /^\+?\d{9,15}$/.test(v) ? v : null; }
+    v = v.replace(/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|instagram\.com)\//i, '').replace(/^@/, '').replace(/[/?#].*$/, '');
+    if (k === 'tg') return /^[A-Za-z0-9_]{5,32}$/.test(v) ? v : null;
+    return /^[A-Za-z0-9._]{1,30}$/.test(v) ? v : null;
+}
+const contactsLimited = makeLimiter(20);
+async function handleContacts(req, res) {
+    if (contactsLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    const b = req.body || {}, patch = {};
+    for (const k of ['wa', 'tg', 'ig']) if (k in b) { const v = contactClean(k, b[k]); if (v === null) return res.status(400).json({ ok: false, error: 'bad_' + k }); patch[k] = v; }
+    try {
+        const out = await withCoinLock(user.id, async () => {
+            const u = await authAdmin(user.id), md = (u && u.app_metadata) || {};
+            const next = { ...contactsOf(md), ...patch };
+            for (const k of Object.keys(next)) if (!next[k]) delete next[k];
+            await authAdmin(user.id, 'PUT', { app_metadata: { ...md, iz_contacts: next } });
+            return next;
+        });
+        return res.json({ ok: true, contacts: out });
+    } catch (err) { return res.status(503).json({ ok: false, error: 'store_failed' }); }
+}
+// Instagram: поменять раздел, куда идут посты, без повторного входа
+async function handleIgTag(req, res) {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    const tag = String((req.body || {}).tag || '');
+    if (!IG_TAGS.includes(tag)) return res.status(400).json({ ok: false, error: 'bad_tag' });
+    try {
+        const ok = await withCoinLock(user.id, async () => {
+            const u = await authAdmin(user.id), md = (u && u.app_metadata) || {};
+            if (!md.iz_ig) return false;
+            await authAdmin(user.id, 'PUT', { app_metadata: { ...md, iz_ig: { ...md.iz_ig, tag } } });
+            return true;
+        });
+        if (!ok) return res.status(400).json({ ok: false, error: 'not_linked' });
+        BOARD_MEMO.p = null; BOARD_MEMO.at = 0; // список продавцов с Instagram — заново
+        return res.json({ ok: true, tag });
+    } catch (err) { return res.status(503).json({ ok: false, error: 'store_failed' }); }
+}
+app.post('/api/me/contacts', handleContacts);
+app.post('/api/ig/tag', handleIgTag);
 app.post('/api/ig/start', handleIgStart);
 app.get('/api/ig/callback', handleIgCallback);
 app.post('/api/ig/disconnect', handleIgDisconnect);
