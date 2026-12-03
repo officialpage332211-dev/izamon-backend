@@ -10582,6 +10582,16 @@ async function handleDiag(req, res) {
     // Telegram-каналы (26.11.2026): открытая страница канала — название, подписчики, описание с контактом админа и как разбираются посты.
     // Это только проверка для владельца iZamoN; на сайте канал появляется лишь после согласия админа (TG_CHANNELS).
     // Разметка раздела сайта объявлений (27.11.2026): чтобы починить разбор, когда сайт поменял вёрстку. Только адреса BOARD_HOSTS.
+    // Монеты у людей (03.12.2026): сколько человек вообще получали монеты — без имён и почты (решение об обнулении)
+    if (req.query?.coinstat) {
+        try {
+            const us = await withTimeout(boardUsers(), 15000), admins = new Set((process.env.ADMIN_EMAILS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean));
+            const rows = us.map(u => ({ m: u.app_metadata || {}, admin: admins.has(String(u.email || '').toLowerCase()) }))
+                .map(x => ({ coins: Number(x.m.iz_coins) || 0, games: Number(x.m.iz_game_coins) || 0, friends: Number(x.m.iz_ref_coins) || 0, claims: Array.isArray(x.m.iz_claims) ? x.m.iz_claims.length : 0, streak: x.m.iz_streak ? Number(x.m.iz_streak.n) || 0 : 0, admin: x.admin }))
+                .filter(x => x.coins || x.games || x.friends || x.claims);
+            return res.json({ ok: true, users: us.length, withCoins: rows.length, total: Math.round(rows.reduce((a, x) => a + x.coins, 0) * 10) / 10, list: rows.sort((a, b) => b.coins - a.coins).slice(0, 30) });
+        } catch (e) { return res.json({ ok: false, error: String(e.message || e).slice(0, 120) }); }
+    }
     // Поиск на paydo.tj / savdo.tj (03.12.2026): что отдаёт сайт по слову — чтобы подобрать слова для разделов
     if (req.query?.boardq) {
         const host = String(req.query.boardq).toLowerCase(), q = String(req.query.q || '').slice(0, 60), url = boardUrl({ host, q });
