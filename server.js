@@ -8405,20 +8405,28 @@ function narxOpen(tok) {
 }
 function narxPrice(s) { const n = Number(String(s || '').replace(/[^\d.]/g, '')); return Number.isFinite(n) ? Math.round(n) : 0; }
 function narxHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
+// 03.12.2026: somon.tj отвечает нашему серверу 403 — объявления дня берём и с paydo.tj / savdo.tj (поиск по словам).
+// Цены только в сомони: «$», «у.е.», рубли и т.п. в игру не берём — их не сравнить.
+const NARX_BOARDS = [{ host: 'paydo.tj', q: 'диван' }, { host: 'savdo.tj', q: 'холодильник' }, { host: 'paydo.tj', q: 'ноутбук' }, { host: 'savdo.tj', q: 'телевизор' },
+    { host: 'paydo.tj', q: 'стиральная машина' }, { host: 'savdo.tj', q: 'велосипед' }, { host: 'paydo.tj', q: 'детская коляска' }, { host: 'savdo.tj', q: 'шкаф' },
+    { host: 'paydo.tj', q: 'микроволновка' }, { host: 'savdo.tj', q: 'пылесос' }];
+function narxSomoni(a) { const s = String(a.price || '') + ' ' + String(a.priceNote || ''); return !/\$|usd|у\.?\s?е\.?|долл|dollar|€|eur|руб|rub/i.test(s) && !/договор|kelish|тавофуқ/i.test(s); }
 async function narxBuild(date) {
     const h = narxHash('narx:' + date), items = [], seen = new Set();
-    for (let k = 0; k < NARX_SECTIONS.length && items.length < 5; k++) {
-        const path = NARX_SECTIONS[(h + k) % NARX_SECTIONS.length];
-        let list = [];
-        try { list = await somonGet(somonUrl({ path })); } catch (e) { continue; }
-        const ok = list.filter(a => { const p = narxPrice(a.price); return p >= 20 && p <= 300000 && !/договор/i.test(a.priceNote || '') && (a.thumb || (a.images || [])[0]) && a.title && !seen.has(a.id); });
+    const srcs = NARX_SECTIONS.map(path => ({ somon: path })).concat(NARX_BOARDS);
+    const order = srcs.map((x, k) => srcs[(h + k * 7) % srcs.length]).filter((x, k, a) => a.indexOf(x) === k);
+    const lists = await Promise.all(order.map(x => (x.somon ? somonGet(somonUrl({ path: x.somon })) : boardGet(x.host, boardUrl(x))).catch(() => [])));
+    for (let k = 0; k < order.length && items.length < 5; k++) {
+        const ok = (lists[k] || []).filter(a => { const p = narxPrice(a.price); return p >= 20 && p <= 300000 && narxSomoni(a) && (a.thumb || (a.images || [])[0]) && a.title && !seen.has(a.id); });
         if (!ok.length) continue;
         const a = ok[narxHash(date + ':' + k) % ok.length];
+        const url = /^https:\/\//.test(a.url || '') ? a.url : a.path ? 'https://somon.tj' + a.path : '';
+        if (!url) continue;
         seen.add(a.id);
         const photo = a.images && a.images[0] ? a.images[0] : a.thumb;
         const thumb = a.thumb && a.thumb !== photo ? a.thumb : '';
-        items.push({ id: String(a.id), title: String(a.title).slice(0, 120), photo, photoProxy: proxyImageUrl(photo), thumb, thumbProxy: thumb ? proxyImageUrl(thumb) : null, location: String(a.location || '').slice(0, 60),
-            price: narxPrice(a.price), url: 'https://somon.tj' + a.path });
+        items.push({ id: String(a.id), title: String(a.title).slice(0, 120), photo, photoProxy: proxyImageUrl(photo), thumb, thumbProxy: thumb ? proxyImageUrl(thumb) : null,
+            location: String(a.location || '').slice(0, 60), price: narxPrice(a.price), url, host: (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } })() });
     }
     if (items.length < 3) throw new Error('мало объявлений');
     const token = narxSeal({ d: date, ids: items.map(x => x.id), p: items.map(x => x.price), u: items.map(x => x.url) });
