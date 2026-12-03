@@ -462,7 +462,8 @@ const PORTAL_RULES = [
         words: /трактор|мтз|беларус|т-?40|т-?16|т-?25|мотоблок|мини.?трактор|комбайн|культиватор|сеялк|плуг|борон|косилк|пресс.?подборщ|опрыскивател|навесн|тракторн\w* прицеп|traktor|motoblok|kombayn/i,
         // игрушки («Синий трактор музыкальный», «на пульте») — не сельхозтехника (живой замер 03.12.2026)
         notWords: /игрушк|музыкальн|на пульт|с пульт|пульт\p{L}* управл|радиоуправл|детск|bruder|lego|конструктор|бозича|o.?yinchoq/iu,
-        notText: /игрушк|музыкальн|пульт\p{L}* управл|радиоуправл|на батарейк|для дет|детям|ребён|ребен|lego|bruder|бозича|o.?yinchoq/iu },
+        notText: /игрушк|музыкальн|пульт\p{L}* управл|радиоуправл|на батарейк|для дет|детям|ребён|ребен|lego|bruder|бозича|o.?yinchoq|кухон|блендер|мясорубк|соковыжим|тестомес/iu,
+        floor: 1500 }, // дешевле 1500 сомони — игрушки и кухонные «комбайны» (живой замер 03.12.2026: «Трактор» 99, «Комбайн» 491)
       query: 'Найди актуальные объявления о продаже и аренде сельхозтехники в Таджикистане (тракторы, мини-тракторы, мотоблоки, комбайны, плуги, культиваторы, сеялки, прицепы), сначала на somon.tj: что за техника, год, цена, город, контакт.' },
     // «8. Услуги» → «Мужские парикмахерские»: только мужские парикмахерские и барбершопы; женские салоны и салоны красоты — нет (их убирает и itemForbidden)
     { re: /^(?:сартарошхонаҳои\s+мардона|сартарошхонахои\s+мардона|мужские\s+парикмахерские|erkaklar\s+sartaroshxonasi|erkaklar\s+sartaroshxonalari)$/, portal: /хизматрасонӣ|услуги|xizmatlar/, mode: 'digest', kind: 'places', opts: { local: true, home: true, allow: /(?:^|\.)pro-barbershop\.ru$/i, max: 15, perHost: 8, tokens: 4000, dropCards: /женск|для\s+женщин|завивк|укладк|окрашиван|мелирован|маникюр|педикюр|бров|ресниц|макияж|визаж|наращиван|эпиляц|депиляц|свадебн\p{L}*\s+причёск|причёск|прическ/iu },
@@ -4907,6 +4908,8 @@ async function somonListings(spec, kind, debug, lang = 'ru') {
             if (spec.city && (local[li] ? otherCityAd(a, spec.city) : !cityMatch(a, spec.city))) { stat.otherCity = (stat.otherCity || 0) + 1; continue; }
             // выбран район города: только объявления из него
             if (spec.district && !districtMatch(a, spec.district)) { stat.otherDistrict = (stat.otherDistrict || 0) + 1; continue; }
+            // нижний порог раздела (spec.floor, сомони): дешевле — игрушка или мелочь, а не техника; без цены — оставляем
+            if (spec.floor) { const v = priceInTjs(a.price || a.priceNote, spec.price ? spec.price.rates : null); if (v !== null && v < spec.floor) { stat.cheap = (stat.cheap || 0) + 1; continue; } }
             // задана цена «от–до» (в сомони): объявления без цены или вне диапазона не показываем
             if (spec.price) {
                 const v = priceInTjs(a.price || a.priceNote, spec.price.rates);
