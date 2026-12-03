@@ -8416,7 +8416,8 @@ async function narxBuild(date) {
         const a = ok[narxHash(date + ':' + k) % ok.length];
         seen.add(a.id);
         const photo = a.images && a.images[0] ? a.images[0] : a.thumb;
-        items.push({ id: String(a.id), title: String(a.title).slice(0, 120), photo, photoProxy: proxyImageUrl(photo), location: String(a.location || '').slice(0, 60),
+        const thumb = a.thumb && a.thumb !== photo ? a.thumb : '';
+        items.push({ id: String(a.id), title: String(a.title).slice(0, 120), photo, photoProxy: proxyImageUrl(photo), thumb, thumbProxy: thumb ? proxyImageUrl(thumb) : null, location: String(a.location || '').slice(0, 60),
             price: narxPrice(a.price), url: 'https://somon.tj' + a.path });
     }
     if (items.length < 3) throw new Error('мало объявлений');
@@ -10344,6 +10345,20 @@ async function handleDiag(req, res) {
             } catch (e) { out[h] = { ok: false, ms: Date.now() - t0, error: String(e.message || e).slice(0, 120) }; }
         }));
         return res.json({ ok: true, checked: new Date().toISOString(), sites: out });
+    }
+    // «Нархро ёб» (03.12.2026): объявления дня и открываются ли их фото — напрямую и через /img
+    if (req.query?.narx) {
+        const out = await narxToday(todayTJ().iso).catch(e => ({ error: String(e.message || e) }));
+        const test = async u => {
+            if (!u) return null;
+            const t0 = Date.now();
+            try { const r = await fetch(u, { headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36' }, redirect: 'follow', signal: AbortSignal.timeout(8000) });
+                const b = Buffer.from(await r.arrayBuffer()); return { st: r.status, type: r.headers.get('content-type'), bytes: b.length, ms: Date.now() - t0, head: b.subarray(0, 4).toString('hex') };
+            } catch (e) { return { err: String(e.message || e).slice(0, 100), ms: Date.now() - t0 }; }
+        };
+        const items = await Promise.all((out.items || []).map(async it => ({ id: it.id, title: it.title, photo: it.photo, thumb: it.thumb, direct: await test(it.photo), thumbDirect: await test(it.thumb),
+            proxy: it.photoProxy ? await test(it.photoProxy) : null })));
+        return res.json({ ok: !out.error, error: out.error, items });
     }
     // Значки банков (03.12.2026): что нашлось на сайтах банков; &b64=1 — с самими картинками (для проверки вида)
     if (req.query?.banklogos) {
