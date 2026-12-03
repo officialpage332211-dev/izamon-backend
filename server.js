@@ -10582,6 +10582,26 @@ async function handleDiag(req, res) {
     // Telegram-каналы (26.11.2026): открытая страница канала — название, подписчики, описание с контактом админа и как разбираются посты.
     // Это только проверка для владельца iZamoN; на сайте канал появляется лишь после согласия админа (TG_CHANNELS).
     // Разметка раздела сайта объявлений (27.11.2026): чтобы починить разбор, когда сайт поменял вёрстку. Только адреса BOARD_HOSTS.
+    // Обнулить монеты только владельца iZamoN (03.12.2026, просьба владельца перед новыми тарифами).
+    // Только адреса из ADMIN_EMAILS; claims (что уже получено сегодня) и серия дней не трогаются. Нужно &confirm=yes.
+    if (req.query?.coinreset === 'admin') {
+        if (req.query.confirm !== 'yes') return res.status(400).json({ ok: false, error: 'confirm=yes required' });
+        try {
+            const admins = new Set((process.env.ADMIN_EMAILS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean));
+            const us = (await withTimeout(boardUsers(), 15000)).filter(u => admins.has(String(u.email || '').toLowerCase()));
+            const done = [];
+            for (const u0 of us) {
+                await withCoinLock(u0.id, async () => {
+                    const u = await authAdmin(u0.id), md = (u && u.app_metadata) || {};
+                    const before = Number(md.iz_coins) || 0;
+                    await authAdmin(u0.id, 'PUT', { app_metadata: { ...md, iz_coins: 0, iz_game_coins: 0, iz_ref_coins: 0, iz_reset_at: new Date().toISOString() } });
+                    done.push({ before, after: 0 });
+                });
+            }
+            BOARD_MEMO.p = null; BOARD_MEMO.at = 0;
+            return res.json({ ok: true, admins: us.length, done });
+        } catch (e) { return res.json({ ok: false, error: String(e.message || e).slice(0, 120) }); }
+    }
     // Монеты у людей (03.12.2026): сколько человек вообще получали монеты — без имён и почты (решение об обнулении)
     if (req.query?.coinstat) {
         try {
