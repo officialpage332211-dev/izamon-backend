@@ -8389,6 +8389,66 @@ app.get('/api/ref', handleRefGet);
 
 app.post('/api/coins/claim', handleCoinsClaim);
 app.get('/api/coins', handleCoinsGet);
+
+// ---------------------------------------------------------------------------
+// Статистика продавца (03.12.2026): сколько раз открыли его объявления iZamoN («Дидаҳо») и сколько раз нажали
+// «Занг / WhatsApp / Навиштан» («Тамос»). Без новой таблицы: счётчики в app_metadata продавца (iz_stats { v, c, since }).
+// Один и тот же человек (IP) по одному объявлению считается раз в 6 часов; хозяин объявления сам себе не считается.
+// Записываем пачкой раз в минуту, под тем же замком, что и монеты (withCoinLock), — чтобы не затереть друг друга.
+// ---------------------------------------------------------------------------
+const STATS_SEEN = new Map(); // `${ip}|${ad}|${k}` → время
+const STATS_OWNER = new Map(); // ad → { owner, at }
+const STATS_PEND = new Map(); // owner → { v, c }
+const statsLimited = makeLimiter(60);
+async function statsOwner(id) {
+    const hit = STATS_OWNER.get(id);
+    if (hit && Date.now() - hit.at < 3600e3) return hit.owner;
+    const r = await sb(`ads?select=owner&id=eq.${id}&status=eq.active&limit=1`);
+    const owner = r && r[0] && r[0].owner ? String(r[0].owner) : '';
+    if (STATS_OWNER.size > 5000) STATS_OWNER.clear();
+    STATS_OWNER.set(id, { owner, at: Date.now() });
+    return owner;
+}
+async function handleAdSeen(req, res) {
+    if (!adsOn()) return res.json({ ok: true, off: true });
+    if (statsLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
+    const id = String(req.params.id || ''), k = req.body && req.body.k === 'c' ? 'c' : 'v';
+    if (!/^\d{1,12}$/.test(id)) return res.status(400).json({ ok: false, error: 'bad_id' });
+    const key = `${req.ip}|${id}|${k}`, now = Date.now(), last = STATS_SEEN.get(key);
+    if (last && now - last < 6 * 3600e3) return res.json({ ok: true, dup: true });
+    try {
+        const owner = await statsOwner(id);
+        if (!owner) return res.json({ ok: true, none: true });
+        if (req.headers.authorization) { const u = await getUser(req).catch(() => null); if (u && u.id === owner) return res.json({ ok: true, own: true }); }
+        if (STATS_SEEN.size > 50000) { for (const [kk, t] of STATS_SEEN) if (now - t > 6 * 3600e3) STATS_SEEN.delete(kk); if (STATS_SEEN.size > 50000) STATS_SEEN.clear(); }
+        STATS_SEEN.set(key, now);
+        const p = STATS_PEND.get(owner) || { v: 0, c: 0 }; p[k]++; STATS_PEND.set(owner, p);
+        return res.json({ ok: true });
+    } catch (err) { console.warn(`[stats]: ${err.message}`); return res.json({ ok: false }); }
+}
+async function statsFlush() {
+    for (const [uid, p] of [...STATS_PEND]) {
+        STATS_PEND.delete(uid);
+        try {
+            await withCoinLock(uid, async () => {
+                const u = await authAdmin(uid), md = (u && u.app_metadata) || {}, s = md.iz_stats && typeof md.iz_stats === 'object' ? md.iz_stats : {};
+                const next = { v: (Number(s.v) || 0) + p.v, c: (Number(s.c) || 0) + p.c, since: s.since || todayTJ().iso };
+                await authAdmin(uid, 'PUT', { app_metadata: { ...md, iz_stats: next } });
+            });
+        } catch (err) { const q = STATS_PEND.get(uid) || { v: 0, c: 0 }; q.v += p.v; q.c += p.c; STATS_PEND.set(uid, q); console.warn(`[stats flush]: ${err.message}`); }
+    }
+}
+if (process.env.NODE_ENV !== 'test') setInterval(() => { statsFlush().catch(() => {}); }, 60000).unref();
+async function handleStatsMe(req, res) {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    try {
+        const u = await authAdmin(user.id), s = (u && u.app_metadata && u.app_metadata.iz_stats) || {}, p = STATS_PEND.get(user.id) || { v: 0, c: 0 };
+        return res.json({ ok: true, views: (Number(s.v) || 0) + p.v, contacts: (Number(s.c) || 0) + p.c, since: s.since || null });
+    } catch (err) { return res.status(500).json({ ok: false }); }
+}
+app.post('/api/ads/:id/seen', handleAdSeen);
+app.get('/api/stats/me', handleStatsMe);
 // ---------------------------------------------------------------------------
 // «Нархро ёб» (26.11.2026): каждый день 5 настоящих объявлений somon.tj (мебель, ноутбуки, техника, телевизоры, обувь,
 // детские товары) — человек угадывает цену, после ответа видит настоящую цену и ссылку на объявление.
