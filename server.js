@@ -10358,7 +10358,14 @@ async function handleDiag(req, res) {
         };
         const items = await Promise.all((out.items || []).map(async it => ({ id: it.id, title: it.title, photo: it.photo, thumb: it.thumb, direct: await test(it.photo), thumbDirect: await test(it.thumb),
             proxy: it.photoProxy ? await test(it.photoProxy) : null })));
-        return res.json({ ok: !out.error, error: out.error, items });
+        // откуда берём: что отдаёт somon.tj по первым разделам (сколько объявлений, есть ли цена и фото)
+        const src = await Promise.all(NARX_SECTIONS.slice(0, 4).map(async path => {
+            try { const list = await somonGet(somonUrl({ path }));
+                return { path, n: list.length, priced: list.filter(a => { const p = narxPrice(a.price); return p >= 20 && p <= 300000; }).length, withPic: list.filter(a => a.thumb || (a.images || [])[0]).length,
+                    sample: list.slice(0, 2).map(a => ({ id: a.id, title: String(a.title || '').slice(0, 50), price: a.price, note: a.priceNote, thumb: String(a.thumb || '').slice(0, 160), img0: String((a.images || [])[0] || '').slice(0, 160) })) };
+            } catch (e) { return { path, err: String(e.message || e).slice(0, 120) }; }
+        }));
+        return res.json({ ok: !out.error, error: out.error, items, src });
     }
     // Значки банков (03.12.2026): что нашлось на сайтах банков; &b64=1 — с самими картинками (для проверки вида)
     if (req.query?.banklogos) {
