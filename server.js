@@ -11082,6 +11082,62 @@ if (process.env.NODE_ENV !== 'test' && !process.env.BLACKBOX_OFF) {
     }, 1000).unref();
 }
 
+// Заранее готовим разделы главной (03.12.2026): раньше первый человек ждал раздел 10–20 секунд, пока сервер собирал объявления.
+// Теперь сервер сам, по очереди и по одному, открывает каждый видимый раздел тем же запросом, что шлёт сайт, — ответ ложится в кэш,
+// и человек получает его сразу. Таджикский и русский — каждые 100 минут, узбекский — раз в 5 часов (запасная копия живёт 3 часа).
+// По одному разделу за раз и с паузой, чтобы не мешать людям; разделы со своей страницей на сайте (новости, закят, банки…) пропускаем.
+const PREWARM = { running: false, last: {}, rounds: 0 };
+const PREWARM_SKIP = /^(?:ахбор|новости|yangiliklar|ҳисоби\s+закот|калькулятор\s+закята|zakot\s+kalkulyatori|бонк\s+ва\s+банкомат|банки\s+и\s+банкоматы|banklar\s+va\s+bankomatlar|санҷиши\s+манъ|проверка\s+запрета|taqiqni\s+tekshirish|манзил|жильё|uy-joy)$/i;
+const PREWARM_VERB = { info: ['AI_EXPERT_INFO', 'Дай прямой и точный ответ по теме'], hybrid: ['HYBRID_SYNC_PLATFORM', 'Интегрируй рыночные данные и выдай гибридный анализ для'], service: ['LOCAL_SERVICE_CARD', 'Выдай предложения по запросу'] };
+async function prewarmList(lang) {
+    const r = await withTimeout(fetch('https://izamon.vercel.app/app.js?warm=' + Date.now(), { headers: { 'User-Agent': WEATHER_UA } }), 10000);
+    if (!r.ok) throw new Error('app.js ' + r.status);
+    const src = await r.text();
+    const block = src.split(/\n\s*(?=tg:\s*\{|ru:\s*\{|uz:\s*\{)/).find(b => b.trim().startsWith(lang + ':')) || '';
+    const list = [];
+    for (const m of block.matchAll(/\{ id: \d+, name: "([^"]+)"[^\n]*?items: \[([^\n]*)\]/g))
+        for (const it of m[2].matchAll(/\{n:"((?:[^"\\]|\\.)*)", i:"[^"]*", t:"(info|hybrid|service)"\}/g)) {
+            const n = it[1].replace(/\\'/g, "'");
+            if (!PREWARM_SKIP.test(n)) list.push([m[1], n, it[2]]);
+        }
+    return list;
+}
+async function prewarmRound(lang) {
+    if (PREWARM.running) return;
+    PREWARM.running = lang;
+    const t0 = Date.now(), st = { at: new Date().toISOString(), done: 0, total: 0, slow: [], err: null };
+    try {
+        const list = await prewarmList(lang);
+        st.total = list.length;
+        for (const [portal, item, t] of list) {
+            // люди важнее: если сервер занят, ждём
+            for (let w = 0; w < 30 && computeGate.running >= COMPUTE_MAX - 1; w++) await new Promise(z => setTimeout(z, 2000));
+            const [mod, verb] = PREWARM_VERB[t], s0 = Date.now();
+            try {
+                await handleChat({ body: { prompt: `[Lang: ${lang}] [MODULE: ${mod}] ${verb} "${portal} - ${item}".`, lang }, ip: 'warm-' + Math.random(), headers: {}, query: {} },
+                    { status() { return this; }, json() { return this; } });
+            } catch (e) { /* следующий раздел */ }
+            const ms = Date.now() - s0;
+            if (ms > 15000) st.slow.push(item + ' ' + Math.round(ms / 1000) + 'с');
+            st.done++;
+            await new Promise(z => setTimeout(z, 1500));
+        }
+    } catch (e) { st.err = String(e.message || e).slice(0, 100); }
+    st.min = Math.round((Date.now() - t0) / 6000) / 10;
+    PREWARM.last[lang] = st; PREWARM.rounds++; PREWARM.running = false;
+}
+function prewarmStart() {
+    if (process.env.PREWARM === '0') return;
+    let tick = 0;
+    const go = async () => {
+        tick++;
+        await prewarmRound('tg'); await prewarmRound('ru');
+        if (tick % 3 === 1) await prewarmRound('uz');
+    };
+    setTimeout(() => { go().catch(() => {}); }, 90 * 1000).unref();
+    setInterval(() => { go().catch(() => {}); }, 100 * MIN).unref();
+}
+
 app.get('/health', (req, res) => {
     res.json({
         ok: true,
@@ -11091,7 +11147,8 @@ app.get('/health', (req, res) => {
         active,
         // память сервера (МБ): rss — всего, heap — занято JS; помогает видеть, не близко ли к пределу
         mem: Object.assign(memNow(), { peak: blackbox.peak }),
-        busy: computeGate.running, queued: computeGate.queue.length
+        busy: computeGate.running, queued: computeGate.queue.length,
+        prewarm: { running: PREWARM.running, rounds: PREWARM.rounds, last: PREWARM.last }
     });
 });
 
@@ -11112,6 +11169,8 @@ if (require.main === module) {
         setTimeout(() => { tableReady('seller_tg').then(ok => ok ? setupTgHook() : null).then(r => { if (r) console.log(`[tg hook]: ${r}`); }).catch(() => {}); }, 8000).unref();
         // Сохранённые поиски: обход раз в 15 минут, пока сервер не спит (будильник снаружи будит его раз в 30 минут)
         setInterval(() => { watchTick(false).then(r => { if (r && r.checked) console.log(`[watch]: ${JSON.stringify(r)}`); }).catch(() => {}); }, 15 * MIN).unref();
+        // разделы главной — заранее в кэш
+        prewarmStart();
     });
 }
 
