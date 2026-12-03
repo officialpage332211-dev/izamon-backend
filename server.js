@@ -10290,6 +10290,34 @@ const DIAG_TOPICS = {
 async function handleDiag(req, res) {
     if (process.env.DIAG_KEY && req.query?.k !== process.env.DIAG_KEY) return res.status(403).json({ error: 'forbidden' });
     if (diagLimited(req.ip)) return res.status(429).json({ error: 'rate_limited' });
+    // Проверка сайтов банков (03.12.2026): открывается ли главная, есть ли на ней ссылки «банкоматы» и «терминалы», самая свежая дата на странице
+    if (req.query?.banksites) {
+        const today = new Date(), out = {};
+        await Promise.all(BANK_LOGO_HOSTS.map(async h => {
+            const t0 = Date.now();
+            try {
+                const { html, url } = await fetchPage('https://' + h + '/', { cap: 1500000, timeoutMs: 15000 });
+                const links = { atm: [], term: [] };
+                for (const m of String(html).matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]{0,300}?)<\/a>/gi)) {
+                    const txt = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), href = m[1];
+                    const both = txt + ' ' + href;
+                    let abs = href; try { abs = new URL(href, url).href; } catch (e) {}
+                    if (/банкомат|bankomat|\batm/i.test(both) && links.atm.length < 3 && !links.atm.includes(abs)) links.atm.push(abs);
+                    if (/терминал|terminal/i.test(both) && links.term.length < 3 && !links.term.includes(abs)) links.term.push(abs);
+                }
+                let newest = '';
+                for (const m of String(html).matchAll(/\b(\d{1,2})[.\/](\d{1,2})[.\/](20\d\d)\b|\b(20\d\d)-(\d\d)-(\d\d)\b/g)) {
+                    const y = +(m[3] || m[4]), mo = +(m[2] || m[5]), d = +(m[1] || m[6]);
+                    if (mo < 1 || mo > 12 || d < 1 || d > 31) continue;
+                    const iso = y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+                    if (new Date(iso) <= today && iso > newest) newest = iso;
+                }
+                out[h] = { ok: true, ms: Date.now() - t0, url, https: /^https:/.test(url), title: ((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html) || [])[1] || '').replace(/\s+/g, ' ').trim().slice(0, 90),
+                    size: html.length, atm: links.atm, term: links.term, newest, y2026: (String(html).match(/2026/g) || []).length };
+            } catch (e) { out[h] = { ok: false, ms: Date.now() - t0, error: String(e.message || e).slice(0, 120) }; }
+        }));
+        return res.json({ ok: true, checked: new Date().toISOString(), sites: out });
+    }
     // Значки банков (03.12.2026): что нашлось на сайтах банков; &b64=1 — с самими картинками (для проверки вида)
     if (req.query?.banklogos) {
         const out = {};
