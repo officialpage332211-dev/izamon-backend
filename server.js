@@ -10716,7 +10716,12 @@ async function handleDiag(req, res) {
             const hosts = {}; for (const m of html.matchAll(/<a class="iz-lc-a" href="https?:\/\/(?:www\.)?([^/"]+)/g)) hosts[m[1]] = (hosts[m[1]] || 0) + 1;
             const titles = [...html.matchAll(/<div class="iz-lc-t">([^<]*)<\/div>/g)].map(m => m[1]);
             const text = html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-            out.push({ i: ITEMS.indexOf(pick.find(x => x[1] === item)), item, mod: mod[0], ms: Date.now() - t0, cards: titles.length, hosts, t: titles.slice(0, 3).map(x => x.slice(0, 50)),
+            // &full=1 — все карточки: заголовок, цена, возраст в днях (для проверки качества)
+            const all = req.query.full ? html.split(/<div class="iz-lc[" ]/).slice(1).map(c => {
+                const age = (/data-age="(\d+)"/.exec(c) || [])[1], tt = (/<div class="iz-lc-t">([^<]*)<\/div>/.exec(c) || [])[1];
+                return tt ? [tt.slice(0, 60), ((/<div class="iz-lc-p">([^<]*)<\/div>/.exec(c) || [])[1] || '').slice(0, 24), age != null ? Math.round(age / 1440) : null] : null;
+            }).filter(Boolean) : undefined;
+            out.push({ i: ITEMS.indexOf(pick.find(x => x[1] === item)), item, mod: mod[0], ms: Date.now() - t0, cards: titles.length, hosts, t: all ? undefined : titles.slice(0, 3).map(x => x.slice(0, 50)), all,
                 len: text.length, head: titles.length ? undefined : text.slice(0, 160), err: r && r.error ? String(r.error).slice(0, 100) : undefined });
         };
         for (let k = 0; k < pick.length; k += 3) await Promise.all(pick.slice(k, k + 3).map(one));
