@@ -10927,11 +10927,12 @@ async function handleDiag(req, res) {
 }
 
 // Значки банков для «Бонк ва банкомат» (03.12.2026): берём значок с официального сайта самого банка
-// (адреса сайтов — из списка Национального банка Таджикистана: https://nbt.tj/en/banking_system/banks.php).
+// (адреса сайтов — из списка Национального банка Таджикистана: https://nbt.tj/en/banking_system/banks.php;
+// Ориёнбонк — oriyonbonk.tj (старый orienbank.com не открывается), Имон — imon.tj (у Нацбанка сайт не указан), проверено 03.12.2026).
 // Ищем на главной странице <link rel="apple-touch-icon" / "icon"> (самый крупный, без SVG), иначе /apple-touch-icon.png и /favicon.ico.
 // Только PNG / JPEG / ICO / WebP / GIF до 300 КБ; храним в памяти 7 дней (неудача — 6 часов). Нет значка — сайт показывает букву.
-const BANK_LOGO_HOSTS = ['orienbank.com', 'amonatbonk.tj', 'eskhata.com', 'tawhidbank.tj', 'icb.tj', 'dbt.tj', 'tejaratbank.tj', 'activbank.tj', 'arvand.tj',
-    'spitamenbank.tj', 'ibt.tj', 'cbt.tj', 'alif.tj', 'ssb.tj', 'dc.tj', 'freedombank.tj', 'humo.tj', 'vasl.tj'];
+const BANK_LOGO_HOSTS = ['oriyonbonk.tj', 'amonatbonk.tj', 'eskhata.com', 'tawhidbank.tj', 'icb.tj', 'dbt.tj', 'tejaratbank.tj', 'activbank.tj', 'arvand.tj',
+    'spitamenbank.tj', 'ibt.tj', 'cbt.tj', 'alif.tj', 'ssb.tj', 'dc.tj', 'freedombank.tj', 'humo.tj', 'vasl.tj', 'imon.tj'];
 const bankLogoCache = new Map();
 const bankLogoWait = new Map();
 function imageKind(buf) {
