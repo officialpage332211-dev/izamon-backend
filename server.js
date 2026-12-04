@@ -5277,7 +5277,7 @@ const OSM_SETS = {
 };
 const OSM_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const OSM_CACHE = new Map(); // key → { at, p, bad }
-const OSM_TTL = 12 * 60 * MIN, OSM_BAD_TTL = 10 * MIN;
+const OSM_TTL = 12 * 60 * MIN, OSM_BAD_TTL = 3 * MIN;
 const OSM_CITIES = [['Душанбе', 'Душанбе', 'Dushanbe', 38.5598, 68.7870], ['Хуҷанд', 'Худжанд', 'Xo‘jand', 40.2826, 69.6222], ['Бохтар', 'Бохтар', 'Bokhtar', 37.8364, 68.7803],
     ['Кӯлоб', 'Куляб', 'Ko‘lob', 37.9146, 69.7845], ['Истаравшан', 'Истаравшан', 'Istaravshan', 39.9108, 69.0063], ['Панҷакент', 'Пенджикент', 'Panjakent', 39.4952, 67.6093],
     ['Турсунзода', 'Турсунзаде', 'Tursunzoda', 38.5108, 68.2303], ['Ваҳдат', 'Вахдат', 'Vahdat', 38.5563, 69.0135], ['Ҳисор', 'Гиссар', 'Hisor', 38.5263, 68.5513],
@@ -5359,21 +5359,53 @@ async function osmFetch(key) {
     catch (err) { throw new Error((err && err.errors || [err]).map(e => String(e && e.message || e).slice(0, 80)).join(' | ')); }
 }
 
+// Последний удачный список: зеркала карты бывают недоступны — тогда показываем прежний (в памяти, а после перезапуска
+// сервера — из хранилища Supabase, файл ad-photos/_osm/<ключ>.json; там только открытые данные карты).
+const OSM_GOOD = new Map(), OSM_SAVED = new Map();
+function osmSave(key, els) {
+    if (!adsOn() || Date.now() - (OSM_SAVED.get(key) || 0) < 6 * 60 * MIN) return;
+    OSM_SAVED.set(key, Date.now());
+    (async () => {
+        await ensurePhotoBucket();
+        const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${PHOTO_BUCKET}/_osm/${key}.json`, { method: 'POST', headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json', 'x-upsert': 'true' }, body: JSON.stringify(els) }), 15000);
+        if (!r.ok) throw new Error(`save ${r.status}`);
+    })().catch(err => { OSM_SAVED.delete(key); console.warn(`[osm save ${key}]: ${scrub(err && err.message || err)}`); });
+}
+async function osmLoad(key) {
+    if (!adsOn()) return null;
+    try {
+        const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${PHOTO_BUCKET}/_osm/${key}.json`, { headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}` } }), 8000);
+        if (!r.ok) return null;
+        const els = await r.json();
+        return Array.isArray(els) && els.length ? els : null;
+    } catch (e) { return null; }
+}
 function osmPlaces(key, lang = 'tg', debug = null) {
     if (!OSM_SETS[key] || process.env.OSM_FALLBACK === 'off') return Promise.resolve([]);
     let hit = OSM_CACHE.get(key);
     if (!hit || Date.now() - hit.at > (hit.bad ? OSM_BAD_TTL : OSM_TTL)) {
-        const p = osmFetch(key);
+        const p = osmFetch(key).then(els => { if (els.length) { OSM_GOOD.set(key, els); osmSave(key, els); } return els; });
         hit = { at: Date.now(), p, bad: false };
         OSM_CACHE.set(key, hit);
         p.catch(err => { hit.bad = true; console.warn(`[osm ${key}]: ${scrub(err && err.message || err)}`); });
     }
     const t0 = Date.now();
-    return hit.p.then(els => { const items = osmItems(els, key, lang); if (debug) debug.osm = { key, raw: els.length, items: items.length, ms: Date.now() - t0 }; return items; })
-        .catch(err => { if (debug) debug.osm = { key, error: scrub(err && err.message || err) }; return []; });
+    return hit.p.then(els => ({ els, stale: false })).catch(async err => {
+        let els = OSM_GOOD.get(key);
+        if (!els) { els = await osmLoad(key); if (els) OSM_GOOD.set(key, els); }
+        if (!els) throw err;
+        return { els, stale: true, err };
+    }).then(({ els, stale, err }) => {
+        const items = osmItems(els, key, lang);
+        if (debug) debug.osm = { key, raw: els.length, items: items.length, ms: Date.now() - t0, ...(stale ? { stale: true, error: scrub(err && err.message || err) } : {}) };
+        return items;
+    }).catch(err => { if (debug) debug.osm = { key, error: scrub(err && err.message || err) }; return []; });
 }
+
 // после запуска сервера — заранее (по одному, чтобы не нагружать карту): первый человек не ждёт
-if (process.env.NODE_ENV !== 'test') setTimeout(() => { Object.keys(OSM_SETS).reduce((p, k) => p.then(() => osmPlaces(k).then(() => new Promise(r => setTimeout(r, 4000)))), Promise.resolve()).catch(() => {}); }, 90000).unref();
+const osmWarm = () => Object.keys(OSM_SETS).reduce((p, k) => p.then(() => osmPlaces(k).then(() => new Promise(r => setTimeout(r, 4000)))), Promise.resolve()).catch(() => {});
+// и раз в 3 часа — чтобы неудачные (зеркала были недоступны) подтянулись, а удачные обновились и сохранились
+if (process.env.NODE_ENV !== 'test') { setTimeout(osmWarm, 90000).unref(); setInterval(osmWarm, 3 * 60 * MIN).unref(); }
 
 async function searchListings({ kind, lang, date, query, debug, somon, spread, fixed = null, opts = null }) {
     const hotel = kind === 'places' && fixed === 'hotel';
