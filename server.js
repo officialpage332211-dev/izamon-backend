@@ -5328,14 +5328,18 @@ function osmItems(elements, key, lang) {
 async function osmFetch(key) {
     const sets = OSM_SETS[key];
     if (!sets) return [];
-    const q = `[out:json][timeout:25];area["ISO3166-1"="TJ"][admin_level="2"]->.tj;(${sets.map(s => `nwr${s}["name"](area.tj);`).join('')});out center tags 500;`;
+    // не вся страна (тяжело для карты — отвечала ошибкой), а квадраты ~25 км вокруг городов из OSM_CITIES
+    const boxes = OSM_CITIES.map(c => `(${(c[3] - 0.22).toFixed(3)},${(c[4] - 0.28).toFixed(3)},${(c[3] + 0.22).toFixed(3)},${(c[4] + 0.28).toFixed(3)})`);
+    const q = `[out:json][timeout:25];(${sets.map(s => boxes.map(b => `nwr${s}["name"]${b};`).join('')).join('')});out center tags 500;`;
     // зеркала карты — одновременно: какое первым ответит, то и берём (одно бывает недоступно или медленное)
     const one = async u => {
         let r;
         try { r = await withTimeout(fetch(u + '?data=' + encodeURIComponent(q), { headers: { 'User-Agent': 'iZamoN/1.0 (+https://izamon.vercel.app)', Accept: 'application/json' } }), 30000); }
         catch (err) { throw new Error(`${hostOf(u)}: ${err && err.cause && (err.cause.code || err.cause.message) || err && err.message || err}`); }
         if (!r.ok) throw new Error(`${hostOf(u)}: ${r.status}`);
-        const d = await r.json();
+        const txt = await r.text();
+        let d = null;
+        try { d = JSON.parse(txt); } catch (e) { throw new Error(`${hostOf(u)}: ${(txt.match(/<strong[^>]*>\s*Error\s*<\/strong>:?\s*([^<]{0,120})/i) || txt.match(/<p>([^<]{0,120})/) || [])[1] || 'not json'}`); }
         if (!Array.isArray(d && d.elements)) throw new Error(`${hostOf(u)}: no elements`);
         return d.elements;
     };
