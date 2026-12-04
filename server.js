@@ -380,12 +380,12 @@ const PORTAL_RULES = [
     { re: /^(?:ҳосил|урожай|hosil)$/, mode: 'ads',
       somon: { sources: [{ path: 'vse-dlya-doma/pihevie-produkti/' }], notWords: /пинцет|витрин|холодильн|морозильн|оборудован|посуд|упаковк|контейнер|кастрюл|(?<![\p{L}])нож(?![\p{L}])|весы|аппарат|станок|тандыр|печь|печи(?![\p{L}])|мангал|форм[аы]\s+для|трайфл|(?<![\p{L}])торт(?:ы|ик|ики)?(?![\p{L}])|десерт|шоколад|конфет|печень|капкейк|чизкейк|морожен|пицц|бургер|шаурм|суши|блюд|(?<![\p{L}])обед|кейтеринг|сладост|пахлав|круассан|пончик|вафл|лепёш|лепеш|(?<![\p{L}])хлеб|пекарн|выпечк|маринов|солень|консерв|(?<![\p{L}])сок(?:и|ов)?(?![\p{L}])|напит|сливк|(?<![\p{L}])масл[оа](?![\p{L}])|майонез|кетчуп|соус/iu, boards: [{ host: 'paydo.tj', path: 'eda' }, { host: 'ola.tj', path: 'produkty-pitaniya' }],  facts: 'food', fixed: 'harvest' },
       query: 'Найди актуальные объявления о продаже сельхозпродукции и продуктов (мёд, фрукты, овощи, сухофрукты, мясо, зерно) в Таджикистане, сначала на somon.tj: что продаётся, цена, количество, место, контакт продавца.' },
-    { re: /^(?:сафарҳо|поездки|safar)$/, mode: 'digest', kind: 'tours',
+    { re: /^(?:сафарҳо|поездки|safar)$/, mode: 'digest', opts: { osm: 'travel' }, kind: 'tours',
       query: 'Найди актуальные предложения туров и поездок из Таджикистана: направление, цена, даты, контакт оператора.' },
     // «4. Повседневное»: аптеки — только адреса, телефоны и часы работы; наличие и цены лекарств не обещаем
     // 03.12.2026: раньше находилась одна сеть (3 аптеки одного сайта) — теперь три поиска одновременно (Душанбе, Согд, Хатлон и другие города),
     // ссылки — таджикские сайты, карты (разные аптеки на Яндекс Картах — до 8) и страницы самих аптек
-    { re: /^(?:дорухонаҳо|дорухона|аптеки|аптека|dorixonalar|dorixona)$/, portal: /рӯзмарра|повседнев|kundalik/, mode: 'digest', kind: 'places', opts: { local: true, home: true, max: 15, perHost: 8, tokens: 4000 },
+    { re: /^(?:дорухонаҳо|дорухона|аптеки|аптека|dorixonalar|dorixona)$/, portal: /рӯзмарра|повседнев|kundalik/, mode: 'digest', kind: 'places', opts: { osm: 'pharmacy', local: true, home: true, max: 15, perHost: 8, tokens: 4000 },
       query: 'Найди разные аптеки и аптечные сети в Душанбе (не одну сеть, а несколько разных): название, адрес, телефон, часы работы (круглосуточно или нет), сайт или страница. Наличие лекарств и цены на лекарства не указывай и не обещай; советов по лечению и дозам не давай.',
       spread: ['Найди аптеки в Согдийской области Таджикистана: Худжанд, Истаравшан, Пенджикент, Исфара, Канибадам — название, город и адрес, телефон, часы работы. Наличие и цены лекарств не указывай; советов по лечению не давай.',
         'Найди аптеки в Хатлоне и других городах Таджикистана, кроме Душанбе и Согда: Бохтар, Куляб, Дангара, Турсунзаде, Вахдат, Гиссар, Хорог — название, город и адрес, телефон, часы работы. Наличие и цены лекарств не указывай; советов по лечению не давай.'] },
@@ -414,7 +414,7 @@ const PORTAL_RULES = [
       query: 'Найди рынки (базары), супермаркеты и торговые центры в Душанбе: название, адрес, часы работы, что там продают (продукты, одежда, стройматериалы, техника и т.п.), телефон — только если написан. Цены не указывай. Ссылка — на страницу самого места: его сайт (.tj), Instagram, Telegram или карточка на Яндекс Картах. Не показывай магазины алкоголя.',
       spread: ['Найди рынки (базары), супермаркеты и торговые центры в Худжанде, Бохтаре, Кулябе, Истаравшане, Пенджикенте, Турсунзаде, Исфаре, Вахдате и других городах Таджикистана, кроме Душанбе: название, город и адрес, часы работы, что там продают. Цены не указывай. Ссылка — на страницу самого места: его сайт (.tj), Instagram, Telegram или карточка на Яндекс Картах. Не показывай магазины алкоголя.'] },
     // «4. Повседневное» → «Почта и карго»: почта, курьеры и карго (доставка посылок из Китая, России, Турции и др.) — откуда возят, как связаться
-    { re: /^(?:почта\s+ва\s+карго|почта\s+и\s+карго|pochta\s+va\s+kargo)$/, portal: /рӯзмарра|повседнев|kundalik/, mode: 'digest', kind: 'places', opts: { local: true, home: true, apps: true, max: 20, perHost: 8, tokens: 4000 },
+    { re: /^(?:почта\s+ва\s+карго|почта\s+и\s+карго|pochta\s+va\s+kargo)$/, portal: /рӯзмарра|повседнев|kundalik/, mode: 'digest', kind: 'places', opts: { osm: 'post', local: true, home: true, apps: true, max: 20, perHost: 8, tokens: 4000 },
       query: 'Найди в Таджикистане почту и курьерские службы (Почтаи Тоҷик, экспресс-доставка по городу и стране): название, что доставляют, адрес или как вызвать курьера, телефон — только как написано в источнике, часы работы. Цены и сроки не придумывай: пиши только если они опубликованы. Ссылка — на страницу самой службы: её сайт (.tj), приложение в Google Play или App Store, Instagram, Telegram или карточка на Яндекс Картах.',
       spread: ['Найди в Таджикистане карго-компании, которые доставляют посылки и товары из Китая, России, Турции, ОАЭ и других стран: название, откуда возят, где забрать посылку (город, адрес), как связаться (телефон, Telegram, Instagram) — только как написано в источнике. Цены и сроки — только если опубликованы. Ссылка — на страницу самой компании: её сайт (.tj), Instagram, Telegram или карточка на Яндекс Картах.'] },
     // «5. Финансы» → «Банки и банкоматы»: где отделение или банкомат, часы, что можно сделать (наличные, переводы, обмен); без кредитов, вкладов и процентов
@@ -445,7 +445,7 @@ const PORTAL_RULES = [
         notWords: /музык|гитар|фортепиано|пианино|вокал|танц|барабан|скрипк|рубоб|рубаб|дутор|красот|макияж|маникюр|бров|ресниц|вакан|ваканс|менеджер|менеҷер|доск|флипчарт|репитер|роутер|wi-?fi|poe|книг|китоб|учебник/iu },
       query: 'Найди актуальные объявления репетиторов в Таджикистане, сначала на somon.tj: какой предмет (математика, физика, химия, биология, русский, английский, таджикский, подготовка к школе и к экзаменам ЦВЭ/НЦТ), для какого класса, онлайн или очно, город, цена — если указана, контакт. Музыку, танцы и курсы красоты не показывай.' },
     // «6. Образование» → «Детские сады»: государственные и частные — адрес, возраст, язык обучения, часы, телефон; без цен и вакансий
-    { re: /^(?:кӯдакистонҳо|кудакистонхо|кӯдакистон|детские\s+сады|детский\s+сад|bolalar\s+bog.?chalari|bolalar\s+bog.?chasi)$/, portal: /маориф|образован|ta.?lim/, mode: 'digest', kind: 'places', opts: { local: true, home: true, max: 15, perHost: 6, tokens: 4000 },
+    { re: /^(?:кӯдакистонҳо|кудакистонхо|кӯдакистон|детские\s+сады|детский\s+сад|bolalar\s+bog.?chalari|bolalar\s+bog.?chasi)$/, portal: /маориф|образован|ta.?lim/, mode: 'digest', kind: 'places', opts: { osm: 'kinder', local: true, home: true, max: 15, perHost: 6, tokens: 4000 },
       query: 'Найди детские сады в Душанбе — государственные и частные: название, адрес, телефон, с какого возраста берут детей, язык обучения (таджикский, русский, английский), часы работы — только как написано на странице, не выдумывай. Цены не указывай. Вакансии не показывай. Ссылка — на страницу самого детского сада: его сайт (.tj), Instagram, Telegram, Facebook или карточка на Яндекс Картах.',
       spread: ['Найди детские сады в Худжанде, Бохтаре, Кулябе, Истаравшане, Пенджикенте, Турсунзаде, Исфаре, Вахдате, Хороге и других городах Таджикистана, кроме Душанбе — государственные и частные: название, город и адрес, телефон, с какого возраста, язык обучения, часы работы — только как написано на странице, не выдумывай. Цены не указывай. Вакансии не показывай. Ссылка — на страницу самого детского сада: его сайт (.tj), Instagram, Telegram, Facebook или карточка на Яндекс Картах.'] },
     // «6. Образование» → «Курсы профессий»: somon.tj «Повышение квалификации» и «Другие курсы»; музыка, танцы и красота — нет
@@ -459,7 +459,7 @@ const PORTAL_RULES = [
       query: 'Найди актуальные объявления курсов профессий в Таджикистане, сначала на somon.tj: какая профессия (швея, повар, кондитер, сварщик, электрик, сантехник, бухгалтер, 1С, водитель, продавец и т.п.), сколько длится обучение, выдают ли сертификат — только если написано, город, цена — если указана, контакт. Музыку, танцы и курсы красоты не показывай.' },
     // «7. Сельское хозяйство» → «Ветеринары»: объявления ветеринаров somon.tj (выезд к скоту и птице, прививки, лечение); продажа животных — нет.
     // Поиск мест (ветклиники) давал 2–3 городские клиники для кошек и собак — для хозяйства мало, поэтому объявления
-    { re: /^(?:байторон|байтор|ветеринары|ветеринар|veterinarlar|veterinar)$/, kind: 'masters', portal: /кишоварз|сельск|qishloq/, mode: 'ads',
+    { re: /^(?:байторон|байтор|ветеринары|ветеринар|veterinarlar|veterinar)$/, kind: 'masters', portal: /кишоварз|сельск|qishloq/, mode: 'ads', opts: { osm: 'vet' },
       somon: { sources: [{ q: 'ветеринар' }, { q: 'ветврач' }, { q: 'ветеринарные услуги' }, { q: 'молдухтур' }, { q: 'осеменение' }],
         boards: [{ host: 'paydo.tj', q: 'ветеринар' }, { host: 'savdo.tj', q: 'ветеринар' }, { host: 'paydo.tj', q: 'байтор' }], words: /ветерин|ветврач|ветапт|байтор|молдухтур|мол\s+духтур|veterinar|прививк|вакцинац|осеменен|кастрац/iu,
         notWords: /прода[её]т|продаю|продажа|фурӯш|sotiladi|вакан|требует|(?<![\p{L}])корм|книг|учебник|датчик|термометр|аппарат|инструмент|оборудован|(?<![\p{L}])узи(?![\p{L}])|шприц|сумк/iu },
@@ -482,7 +482,7 @@ const PORTAL_RULES = [
         floor: 1500 }, // дешевле 1500 сомони — игрушки и кухонные «комбайны» (живой замер 03.12.2026: «Трактор» 99, «Комбайн» 491)
       query: 'Найди актуальные объявления о продаже и аренде сельхозтехники в Таджикистане (тракторы, мини-тракторы, мотоблоки, комбайны, плуги, культиваторы, сеялки, прицепы), сначала на somon.tj: что за техника, год, цена, город, контакт.' },
     // «8. Услуги» → «Мужские парикмахерские»: только мужские парикмахерские и барбершопы; женские салоны и салоны красоты — нет (их убирает и itemForbidden)
-    { re: /^(?:сартарошхонаҳои\s+мардона|сартарошхонахои\s+мардона|мужские\s+парикмахерские|erkaklar\s+sartaroshxonasi|erkaklar\s+sartaroshxonalari)$/, portal: /хизматрасонӣ|услуги|xizmatlar/, mode: 'digest', kind: 'places', opts: { local: true, home: true, allow: /(?:^|\.)pro-barbershop\.ru$/i, max: 15, perHost: 8, tokens: 4000, dropCards: /женск|для\s+женщин|завивк|укладк|окрашиван|мелирован|маникюр|педикюр|бров|ресниц|макияж|визаж|наращиван|эпиляц|депиляц|свадебн\p{L}*\s+причёск|причёск|прическ/iu },
+    { re: /^(?:сартарошхонаҳои\s+мардона|сартарошхонахои\s+мардона|мужские\s+парикмахерские|erkaklar\s+sartaroshxonasi|erkaklar\s+sartaroshxonalari)$/, portal: /хизматрасонӣ|услуги|xizmatlar/, mode: 'digest', kind: 'places', opts: { osm: 'barber', local: true, home: true, allow: /(?:^|\.)pro-barbershop\.ru$/i, max: 15, perHost: 8, tokens: 4000, dropCards: /женск|для\s+женщин|завивк|укладк|окрашиван|мелирован|маникюр|педикюр|бров|ресниц|макияж|визаж|наращиван|эпиляц|депиляц|свадебн\p{L}*\s+причёск|причёск|прическ/iu },
       query: 'Найди мужские парикмахерские и барбершопы в Душанбе: название, адрес, телефон, часы работы, услуги (стрижка, бритьё, борода, детская стрижка для мальчиков) — только как написано на странице, не выдумывай. Только мужские: женские парикмахерские и салоны красоты не показывай. Цены не указывай. Ссылка — на страницу самого заведения: его сайт (.tj), Instagram, Telegram или карточка на Яндекс Картах.',
       spread: ['Найди мужские парикмахерские и барбершопы в Худжанде, Бохтаре, Кулябе, Истаравшане, Пенджикенте, Турсунзаде, Исфаре, Вахдате и других городах Таджикистана, кроме Душанбе: название, город и адрес, телефон, часы работы — только как написано на странице, не выдумывай. Только мужские: женские парикмахерские и салоны красоты не показывай. Цены не указывай. Ссылка — на страницу самого заведения: его сайт (.tj), Instagram, Telegram или карточка на Яндекс Картах.'] },
     // «8. Услуги» → «Уборка»: уборка квартир, домов и офисов, мойка окон — объявления somon.tj «Услуги»
@@ -500,7 +500,7 @@ const PORTAL_RULES = [
         cat: SOMON_SERVICES, words: /химчист|стирк\p{L}*\s+ковр|ковр\p{L}*\s+(?:стирк|мойк)|мойк\p{L}*\s+ковр|чистк\p{L}*\s+(?:ковр|мебел|диван|матрас|салон)|кимиёв|kimyoviy/iu, notWords: /вакан|требует|ищу\s+работ|прода[её]т|продаю|средств|пятновывод|шампун|пылесос|аппарат|моющ|порош/iu },
       query: 'Найди актуальные объявления химчисток в Таджикистане (химчистка одежды, стирка ковров, химчистка мебели и салона машины), сначала на somon.tj в разделе «Услуги»: что чистят, цена или «договорная», город, контакт. Вакансии не показывай.' },
     // «8. Услуги» → «Ателье»: пошив и ремонт одежды на заказ — объявления somon.tj «Услуги»; продажа швейных машин и вакансии — нет
-    { re: /^(?:дӯзандагӣ|дузандаги|ателье|tikuvchilik)$/, kind: 'masters', portal: /хизматрасонӣ|услуги|xizmatlar/, mode: 'ads',
+    { re: /^(?:дӯзандагӣ|дузандаги|ателье|tikuvchilik)$/, kind: 'masters', portal: /хизматрасонӣ|услуги|xizmatlar/, mode: 'ads', opts: { osm: 'tailor' },
       somon: { sources: [{ path: 'biznes-i-uslugi/Handmade/shite-poshiv-vyazanie/' }, { q: 'ателье' }, { q: 'пошив одежды' }, { q: 'швея на заказ' }],
         boards: [{ host: 'paydo.tj', q: 'пошив' }, { host: 'paydo.tj', q: 'ателье' }, { host: 'savdo.tj', q: 'пошив' }, { host: 'paydo.tj', q: 'швея' }, { host: 'paydo.tj', q: 'дӯзанда' }], cat: SOMON_SERVICES, words: /ателье|пошив|швея|швеи|шьём|шьем|сшить|дӯзанд|дузанд|ремонт\s+одежд|tikuv/iu, notWords: /вакан|требует|ищу\s+(?:швею|работ)|набор\s+швей|прода[её]т|продаю|руководител|резюме|утюг|отпаривател|швейн\p{L}*\s+машин|оверлок/iu },
       query: 'Найди актуальные объявления ателье и швей в Таджикистане (пошив одежды на заказ, национальная одежда, ремонт и подгонка одежды), сначала на somon.tj в разделе «Услуги»: что шьют, цена или «договорная», город, контакт. Вакансии и продажу швейных машин не показывай.' },
@@ -539,13 +539,13 @@ const PORTAL_RULES = [
     { re: /^(?:расонидани\s+хӯрок|расонидани\s+хурок|доставка\s+еды|ovqat\s+yetkazib\s+berish)$/, portal: /рӯзмарра|повседнев|kundalik/, mode: 'digest', kind: 'places', opts: { local: true, home: true, apps: true, max: 20, perHost: 10, tokens: 4000 },
       query: 'Найди службы доставки еды и кафе с доставкой в Душанбе: название, что привозят (национальная кухня, плов, самбуса, пицца, бургеры, шаурма и т.п.), как заказать (телефон, приложение, Telegram-бот, сайт), часы работы, бесплатная ли доставка (только если написано). Ссылка — на страницу самой службы или заведения: её сайт (.tj), Instagram, Telegram или карточка на Яндекс Картах. Если заведение само пишет, что оно халяль, отметь «халяль — по словам заведения». Не показывай доставку алкоголя, бары и места, где подают алкоголь или свинину.',
       spread: ['Найди службы доставки еды и кафе с доставкой в Худжанде, Бохтаре, Кулябе, Истаравшане, Пенджикенте, Турсунзаде, Вахдате и других городах Таджикистана, кроме Душанбе: название, город, что привозят, как заказать (телефон, приложение, Telegram-бот), часы работы. Ссылка — на страницу самой службы или заведения: её сайт (.tj), Instagram, Telegram или карточка на Яндекс Картах. Если заведение само пишет, что оно халяль, отметь «халяль — по словам заведения». Не показывай доставку алкоголя, бары и места, где подают алкоголь или свинину.'] },
-    { re: /^(?:ошхонаҳо|ошхона|кафе\s+и\s+рестораны|oshxonalar|oshxona|тарабхонаҳо|тарабхона|рестораны|ресторан|restoranlar|restoran)$/, portal: /рӯзмарра|повседнев|kundalik/, mode: 'digest', kind: 'places', opts: { local: true, max: 20, perHost: 10, tokens: 4000 },
+    { re: /^(?:ошхонаҳо|ошхона|кафе\s+и\s+рестораны|oshxonalar|oshxona|тарабхонаҳо|тарабхона|рестораны|ресторан|restoranlar|restoran)$/, portal: /рӯзмарра|повседнев|kundalik/, mode: 'digest', kind: 'places', opts: { osm: 'food', local: true, max: 20, perHost: 10, tokens: 4000 },
       query: 'Найди, где поесть в Душанбе: кафе, рестораны, ошхоны и столовые, чайханы, самбусахоны, национальная кухня: название, адрес, телефон, часы работы, есть ли доставка, что там едят. Ссылка — на страницу самого заведения: в каталоге sufra.tj (sufra.tj/ru/v/…), на его сайте (.tj), в Instagram, Telegram или карточка на Яндекс Картах. Если заведение само пишет, что оно халяль, отметь «халяль — по словам заведения». Не показывай бары, пабы, ночные клубы, кальянные и места, где подают алкоголь или свинину.',
       spread: ['Найди в Душанбе фастфуд и кофейни: бургерные, шаурму и донер, пиццерии, лаваш, хот-доги, кофейни, пекарни и кондитерские — название, адрес, телефон, часы работы, есть ли доставка. Ссылка — на страницу самого заведения: в каталоге sufra.tj (sufra.tj/ru/v/…), на его сайте (.tj), в Instagram, Telegram или карточка на Яндекс Картах. Если заведение само пишет, что оно халяль, отметь «халяль — по словам заведения». Не показывай бары, пабы, ночные клубы, кальянные и места, где подают алкоголь или свинину.',
         'Найди кафе, ошхоны, чайханы, самбусахоны, рестораны и фастфуд в Согдийской области Таджикистана: Худжанд, Истаравшан, Пенджикент, Исфара, Канибадам, Бустон, Гафуров — название, город и адрес, телефон, часы работы. Ссылка — на страницу самого заведения: в каталоге sufra.tj (sufra.tj/ru/v/…), на его сайте (.tj), в Instagram, Telegram или карточка на Яндекс Картах. Если заведение само пишет, что оно халяль, отметь «халяль — по словам заведения». Не показывай бары, пабы, ночные клубы, кальянные и места, где подают алкоголь или свинину.',
         'Найди кафе, ошхоны, чайханы, самбусахоны, рестораны и фастфуд в Хатлоне и других городах Таджикистана, кроме Душанбе и Согда: Бохтар, Куляб, Дангара, Нурек, Турсунзаде, Вахдат, Гиссар, Рогун, Хорог — название, город и адрес, телефон, часы работы. Ссылка — на страницу самого заведения: в каталоге sufra.tj (sufra.tj/ru/v/…), на его сайте (.tj), в Instagram, Telegram или карточка на Яндекс Картах. Если заведение само пишет, что оно халяль, отметь «халяль — по словам заведения». Не показывай бары, пабы, ночные клубы, кальянные и места, где подают алкоголь или свинину.'] },
     // «Врачи и клиники»: только где лечиться — название, адрес, телефон, часы, направления; без цен, диагнозов и советов по лечению
-    { re: /^(?:духтурон\s+ва\s+клиникаҳо|врачи\s+и\s+клиники|shifokorlar\s+va\s+klinikalar)$/, portal: /рӯзмарра|повседнев|kundalik/, mode: 'digest', kind: 'places',
+    { re: /^(?:духтурон\s+ва\s+клиникаҳо|врачи\s+и\s+клиники|shifokorlar\s+va\s+klinikalar)$/, portal: /рӯзмарра|повседнев|kundalik/, mode: 'digest', opts: { osm: 'clinic' }, kind: 'places',
       query: 'Найди клиники, медицинские центры, больницы и лаборатории в Таджикистане — государственные и частные: название, адрес и город, телефон, часы работы, какие врачи и направления там есть (терапевт, педиатр, стоматолог, гинеколог, УЗИ, анализы и т.п.), сайт или страница клиники. Телефон и адрес — только как написано на странице клиники, не выдумывай. Цены не указывай; диагнозов, советов по лечению и доз лекарств не давай.',
       // второй поиск одновременно с первым — клиники других городов (первый почти всегда находит только Душанбе)
       spread: ['Найди клиники, больницы, медицинские центры и лаборатории в городах Таджикистана, кроме Душанбе: Худжанд, Бохтар, Куляб, Хорог, Истаравшан, Пенджикент, Турсунзаде, Исфара, Вахдат, Гиссар — государственные и частные: название, город и адрес, телефон, часы работы, какие врачи и направления там есть, страница клиники. Телефон и адрес — только как написано на странице клиники, не выдумывай. Цены не указывай; диагнозов, советов по лечению и доз лекарств не давай.'] },
@@ -2473,7 +2473,7 @@ async function openaiSearchRaw(system, userText, maxTokens = 1200) {
             return await withTimeout(run(searchTool, wantSources), 30000);
         } catch (err) {
             lastErr = err;
-            if (err.status !== 400) throw err;
+            if (err.status !== 400) { aiMoneyOut(err); throw err; }
             if (wantSources && /include|sources/i.test(String(err.message))) { wantSources = false; continue; }
             if (searchTool === 'web_search_preview') throw err;
             searchTool = 'web_search_preview';
@@ -2557,7 +2557,7 @@ async function askChatRaw(client, model, system, userText, maxTokens = 300, extr
             catch (err) {
                 // Пауза на 10 минут — только если и Responses честно сказал «нет средств». Тайм-аут или временный сбой одного
                 // запроса (при нагрузке их бывает несколько одновременно) не должен на 10 минут оставлять сайт без перевода.
-                if (/no credits|quota|billing|insufficient/i.test(String(err && err.message))) { OPENAI_CHAT.viaResponses = false; OPENAI_CHAT.noCreditUntil = Date.now() + OPENAI_NOCREDIT_MS; }
+                if (/no credits|quota|billing|insufficient/i.test(String(err && err.message))) { OPENAI_CHAT.viaResponses = false; OPENAI_CHAT.noCreditUntil = Date.now() + OPENAI_NOCREDIT_MS; aiMoneyOut(err); }
                 throw err;
             }
         }
@@ -5258,6 +5258,104 @@ function fitsSpec(x, spec) {
     }
     return true;
 }
+// ---------------------------------------------------------------------------
+// Запасной источник мест без ИИ (04.12.2026): открытая карта OpenStreetMap (Overpass API). Когда поиск через ИИ ничего не дал
+// (кончились деньги, сбой, лимит) — аптеки, кафе, клиники, почта, детсады, ветеринары, мужские парикмахерские, ателье и турагентства
+// берём с карты: название, город, адрес, телефон и часы — только то, что записано на карте. Ссылка карточки — страница места
+// на openstreetmap.org (это и указание источника по их правилам). Список держим в памяти 12 часов.
+// ---------------------------------------------------------------------------
+const OSM_SETS = {
+    pharmacy: ['["amenity"="pharmacy"]'],
+    food: ['["amenity"~"^(restaurant|cafe|fast_food)$"]'],
+    clinic: ['["amenity"~"^(clinic|hospital|doctors|dentist)$"]', '["healthcare"~"^(clinic|hospital|doctor|dentist|centre)$"]'],
+    post: ['["amenity"="post_office"]', '["office"="courier"]', '["shop"="courier"]'],
+    kinder: ['["amenity"="kindergarten"]'],
+    vet: ['["amenity"="veterinary"]'],
+    barber: ['["shop"="hairdresser"]'],
+    tailor: ['["shop"="tailor"]', '["craft"="tailor"]', '["craft"="dressmaker"]'],
+    travel: ['["shop"="travel_agency"]', '["office"="travel_agent"]']
+};
+const OSM_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const OSM_CACHE = new Map(); // key → { at, p, bad }
+const OSM_TTL = 12 * 60 * MIN, OSM_BAD_TTL = 10 * MIN;
+const OSM_CITIES = [['Душанбе', 'Душанбе', 'Dushanbe', 38.5598, 68.7870], ['Хуҷанд', 'Худжанд', 'Xo‘jand', 40.2826, 69.6222], ['Бохтар', 'Бохтар', 'Bokhtar', 37.8364, 68.7803],
+    ['Кӯлоб', 'Куляб', 'Ko‘lob', 37.9146, 69.7845], ['Истаравшан', 'Истаравшан', 'Istaravshan', 39.9108, 69.0063], ['Панҷакент', 'Пенджикент', 'Panjakent', 39.4952, 67.6093],
+    ['Турсунзода', 'Турсунзаде', 'Tursunzoda', 38.5108, 68.2303], ['Ваҳдат', 'Вахдат', 'Vahdat', 38.5563, 69.0135], ['Ҳисор', 'Гиссар', 'Hisor', 38.5263, 68.5513],
+    ['Хоруғ', 'Хорог', 'Xorug‘', 37.4893, 71.5531], ['Исфара', 'Исфара', 'Isfara', 40.1265, 70.6253], ['Конибодом', 'Канибадам', 'Konibodom', 40.2941, 70.4312],
+    ['Норак', 'Нурек', 'Norak', 38.3887, 69.3214], ['Данғара', 'Дангара', 'Dang‘ara', 38.0995, 69.3365], ['Роғун', 'Рогун', 'Rog‘un', 38.6990, 69.7540]];
+const OSM_HOURS = { tg: 'Вақти корӣ', ru: 'Часы работы', uz: 'Ish vaqti' }, OSM_SITE = { tg: 'Сомона', ru: 'Сайт', uz: 'Sayt' }, OSM_ROUND = { tg: 'шабонарӯзӣ', ru: 'круглосуточно', uz: 'kecha-kunduz' };
+const OSM_NOT_HALAL = /(?<![\p{L}])(?:bar|бар|pub|паб|пив[оа]|beer|wine|вин[оа]|lounge|лаунж|караоке|karaoke|кальян|hookah|nightclub|ночной клуб)(?![\p{L}])/iu;
+function osmCity(t, lat, lon, lang) {
+    const li = lang === 'ru' ? 1 : lang === 'uz' ? 2 : 0;
+    let best = null, bd = 1e9;
+    if (Number.isFinite(lat) && Number.isFinite(lon)) for (const c of OSM_CITIES) { const d = Math.hypot(c[3] - lat, (c[4] - lon) * 0.78); if (d < bd) { bd = d; best = c; } }
+    if (best && bd < 0.22) return { name: best[li], dist: bd, dushanbe: best[0] === 'Душанбе' }; // ~25 км
+    const own = String(t['addr:city'] || '').trim();
+    return { name: own, dist: bd, dushanbe: /душанбе|dushanbe/i.test(own) };
+}
+function osmItems(elements, key, lang) {
+    const out = [], seen = new Set();
+    for (const el of elements || []) {
+        const t = el && el.tags || {};
+        const name = String((lang === 'tg' && t['name:tg']) || (lang === 'ru' && t['name:ru']) || (lang === 'uz' && t['name:uz']) || t.name || '').trim();
+        if (!name || name.length > 90) continue;
+        if (key === 'food' && OSM_NOT_HALAL.test(name)) continue;
+        // парикмахерские — только мужские (решение владельца): помечено на карте или видно по названию
+        if (key === 'barber') {
+            const male = t.male === 'yes' || t.hairdresser === 'barber' || /barber|барбер|мужск|мардона|erkak|(?<![\p{L}])men(?![\p{L}])/iu.test(name);
+            if (!male || t.female === 'yes' || /салон красоты|beauty|women|женск|занона/iu.test(name)) continue;
+        }
+        const lat = Number(el.lat != null ? el.lat : el.center && el.center.lat), lon = Number(el.lon != null ? el.lon : el.center && el.center.lon);
+        const city = osmCity(t, lat, lon, lang);
+        const k = name.toLowerCase() + '|' + city.name;
+        if (seen.has(k)) continue; seen.add(k);
+        const phone = String(t.phone || t['contact:phone'] || t['contact:mobile'] || '').split(';')[0].trim();
+        const street = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(', ');
+        const hours = String(t.opening_hours || '').trim();
+        const site = String(t.website || t['contact:website'] || '').trim();
+        const points = [];
+        if (hours) points.push(`${OSM_HOURS[lang] || OSM_HOURS.ru}: ${hours === '24/7' ? OSM_ROUND[lang] || OSM_ROUND.ru : hours.slice(0, 60)}`);
+        if (/^https?:\/\/[^\s"'<>]{4,120}$/i.test(site)) points.push(`${OSM_SITE[lang] || OSM_SITE.ru}: ${site.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')}`);
+        out.push({
+            title: name, price: '', place: [city.name, street].filter(Boolean).join(', '), contact: /\d{6,}/.test(phone.replace(/\D/g, '')) ? phone : '', who: '',
+            url: `https://www.openstreetmap.org/${el.type}/${el.id}`, points, date: '', image: '',
+            _rank: (city.dushanbe ? 0 : 10) + (phone ? 0 : 3) + (hours ? 0 : 1) + (street ? 0 : 1)
+        });
+    }
+    out.sort((a, b) => a._rank - b._rank);
+    return out.map(x => { delete x._rank; return x; });
+}
+async function osmFetch(key) {
+    const sets = OSM_SETS[key];
+    if (!sets) return [];
+    const q = `[out:json][timeout:25];area["ISO3166-1"="TJ"][admin_level="2"]->.tj;(${sets.map(s => `nwr${s}["name"](area.tj);`).join('')});out center tags 500;`;
+    let lastErr = null;
+    for (const u of OSM_URLS) {
+        try {
+            const r = await withTimeout(fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'iZamoN/1.0 (+https://izamon.vercel.app)' }, body: 'data=' + encodeURIComponent(q) }), 28000);
+            if (!r.ok) { lastErr = new Error(`overpass ${r.status}`); continue; }
+            const d = await r.json();
+            return Array.isArray(d && d.elements) ? d.elements : [];
+        } catch (err) { lastErr = err; }
+    }
+    throw lastErr || new Error('overpass failed');
+}
+function osmPlaces(key, lang = 'tg', debug = null) {
+    if (!OSM_SETS[key] || process.env.OSM_FALLBACK === 'off') return Promise.resolve([]);
+    let hit = OSM_CACHE.get(key);
+    if (!hit || Date.now() - hit.at > (hit.bad ? OSM_BAD_TTL : OSM_TTL)) {
+        const p = osmFetch(key);
+        hit = { at: Date.now(), p, bad: false };
+        OSM_CACHE.set(key, hit);
+        p.catch(err => { hit.bad = true; console.warn(`[osm ${key}]: ${scrub(err && err.message || err)}`); });
+    }
+    const t0 = Date.now();
+    return hit.p.then(els => { const items = osmItems(els, key, lang); if (debug) debug.osm = { key, raw: els.length, items: items.length, ms: Date.now() - t0 }; return items; })
+        .catch(err => { if (debug) debug.osm = { key, error: scrub(err && err.message || err) }; return []; });
+}
+// после запуска сервера — заранее (по одному, чтобы не нагружать карту): первый человек не ждёт
+if (process.env.NODE_ENV !== 'test') setTimeout(() => { Object.keys(OSM_SETS).reduce((p, k) => p.then(() => osmPlaces(k).then(() => new Promise(r => setTimeout(r, 4000)))), Promise.resolve()).catch(() => {}); }, 90000).unref();
+
 async function searchListings({ kind, lang, date, query, debug, somon, spread, fixed = null, opts = null }) {
     const hotel = kind === 'places' && fixed === 'hotel';
     const local = !!(opts && opts.local);
@@ -5297,7 +5395,15 @@ async function searchListings({ kind, lang, date, query, debug, somon, spread, f
         items = mergeListings(lists, opts && opts.perHost || 3, !!(opts && opts.listPages));
         if (hotel) items = hotelPrices(items);
         if (debug) debug.spread = lists.map((l, n) => ({ n: l.length, len: dbgs[n] && dbgs[n].textLen, end: dbgs[n] && dbgs[n].parseError ? dbgs[n].textEnd : undefined, start: dbgs[n] && dbgs[n].parseError ? dbgs[n].textStart : undefined, raw: dbgs[n] && dbgs[n].rawItems, drop: dbgs[n] && dbgs[n].drop, hosts: dbgs[n] && dbgs[n].hosts, urls: dbgs[n] && dbgs[n].rawUrls, parseError: dbgs[n] && dbgs[n].parseError, incomplete: dbgs[n] && dbgs[n].incomplete }));
-    } else items = hotelPrices.when(hotel, await webListings({ kind, lang, date, query, debug, local, hostMax: opts && opts.perHost || 3, tokens: opts && opts.tokens || 2500, home: !!(opts && opts.home), apps: !!(opts && opts.apps), allow: opts && opts.allow || null, ...(hotel ? { task: HOTEL_TASK, hotel: true } : {}) }));
+    } else {
+        try { items = hotelPrices.when(hotel, await webListings({ kind, lang, date, query, debug, local, hostMax: opts && opts.perHost || 3, tokens: opts && opts.tokens || 2500, home: !!(opts && opts.home), apps: !!(opts && opts.apps), allow: opts && opts.allow || null, ...(hotel ? { task: HOTEL_TASK, hotel: true } : {}) })); }
+        catch (err) { console.warn(`[listings Сбой]: ${err && err.status || ''} ${scrub(err && err.message || err)}`); items = []; }
+    }
+    // ИИ ничего не дал (нет денег, сбой, лимит) — места с открытой карты OpenStreetMap, без ИИ (готовые карточки, без перевода и проверки страниц)
+    if (!items.length && opts && opts.osm && (!somon || !few.length)) {
+        const fromMap = await osmPlaces(opts.osm, lang, debug);
+        if (fromMap.length) return fromMap.slice(0, opts.max || 12);
+    }
     // opts.dropPoints: строки карточки, которые в этом разделе не показываем (у переводов — комиссии и тарифы: они меняются, а поиск их путает)
     if (opts && opts.dropPoints) items = items.map(it => ({ ...it, points: (it.points || []).filter(p => !opts.dropPoints.test(p)) }));
     // opts.dropCards: карточку целиком не показываем (парикмахерские: «химзавивка, вечерняя укладка» — значит, салон и для женщин)
@@ -5988,6 +6094,8 @@ async function compute({ mode, lang, factual, fullMessage, date, adsQuery, adsAl
             if (kind === 'customs') return { body: { answer: finalize(CUSTOMS_LINKS[lang] || CUSTOMS_LINKS.ru, [], lang) + customsButtons(lang), provider: 'none', grounded: false, sources: [] }, ttl: 3 * MIN };
             // Вопрос о понятии («Фотосинтез чист»): поиск не дал ответа на языке человека (переводчик недоступен) — объясняем без поиска,
             // как обычный разговор (с защитой от смеси языков), а не «данных нет»
+            // билеты: поиск ничего не дал — хотя бы проверенные сайты билетов (aviasales.ru, somonair.com), а не пустой ответ
+            if (kind === 'tickets') return { body: { answer: `${NO_DATA[lang]}\n${TICKET_LINKS}`, provider: 'none', grounded: false, sources: [] }, ttl: errored ? 0 : 3 * MIN };
             if (!(mode === 'general' && !kind)) return { body: { answer: NO_DATA[lang], provider: 'none', grounded: false, sources: [] }, ttl: errored ? 0 : 3 * MIN };
         }
 
@@ -9274,6 +9382,22 @@ function orderText(o, lang) {
     return lines.join('\n');
 }
 
+// Предупреждение владельцу (04.12.2026): кончились деньги на OpenAI — сообщение в его Telegram (тот же бот, что для заявок;
+// у владельца должен быть подключён Telegram в «Ҳисоб»). Не чаще раза в 12 часов, чтобы не надоедать.
+const OWNER_ALERTS = new Map(); // ключ → время последнего сообщения
+async function alertOwner(key, text) {
+    const last = OWNER_ALERTS.get(key) || 0;
+    if (Date.now() - last < 12 * 60 * MIN) return false;
+    OWNER_ALERTS.set(key, Date.now());
+    let sent = false;
+    try { for (const id of await adminIds()) if (await notifySeller(id, text)) sent = true; } catch (e) {}
+    console.warn(`[владельцу ${key}]: ${sent ? 'отправлено' : 'не доставлено (Telegram не подключён?)'}`);
+    return sent;
+}
+function aiMoneyOut(err) {
+    if (!(err && (err.status === 429 || err.status === 402) && /no credits|insufficient|billing/i.test(String(err.message)))) return;
+    alertOwner('openai-money', '⚠️ iZamoN: на OpenAI закончились деньги.\nНе работают разделы с поиском через ИИ (билеты, такси, туры…), разговор и перевод карточек. Места пока берутся с карты OpenStreetMap, объявления — с paydo.tj и savdo.tj.\nПополнить: platform.openai.com → Settings → Billing.').catch(() => {});
+}
 // Сообщение продавцу в личный чат с ботом. false — не подключён, бот выключен или Telegram не принял (заявка от этого не пропадает).
 async function notifySeller(sellerId, text) {
     if (!tgOn() || !(await tableReady('seller_tg'))) return false;
@@ -11059,6 +11183,14 @@ async function handleDiag(req, res) {
         const lang = ['tg', 'ru', 'uz'].includes(req.query.lang) ? req.query.lang : 'tg';
         const r = await getNews(lang, req.query.topic === 'world' ? 'world' : 'tj', true);
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), lang, n: r.items.length, imgs: r.items.filter(x => x.image).length, report: r.report, cats: req.query.cats ? r.items.slice(0, 30).map(x => `${x.source} [${(x.cats || []).join('|')}] ${x.title.slice(0, 60)}`) : undefined, top: r.items.slice(0, 4).map(x => `${x.source}: ${x.title.slice(0, 70)}`) });
+    }
+    // запасной источник мест: /diag?osm=pharmacy&lang=tg — что даёт карта OpenStreetMap
+    if (req.query?.osm) {
+        const dbg = {}, key = String(req.query.osm), lg = ['tg', 'ru', 'uz'].includes(req.query.lang) ? req.query.lang : 'tg';
+        if (req.query.fresh === '1') OSM_CACHE.delete(key);
+        const items = await osmPlaces(key, lg, dbg);
+        return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), key, dbg: dbg.osm, n: items.length, withPhone: items.filter(x => x.contact).length,
+            dushanbe: items.filter(x => /Душанбе|Dushanbe/.test(x.place)).length, items: items.slice(0, 12).map(x => [x.title, x.place, x.contact, x.points.join(' | ')]) });
     }
     // реклама ULTRA/VIP/TOP: что сейчас в общем списке (без владельцев)
     if (req.query?.promo === '1') {
