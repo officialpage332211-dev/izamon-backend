@@ -7552,6 +7552,53 @@ async function handleImport(req, res) {
 app.post('/api/import', handleImport);
 
 // ---------------------------------------------------------------------------
+// Отзыв о сайте (04.12.2026, просьба владельца): окно «Ба Шумо iZamoN бароҳат аст?» и строка «Фикр ва пешниҳод» в меню.
+// Оценка 1–5, вид (хато / пешниҳод / шикоят / савол) и текст. Каждый отзыв — отдельный файл в хранилище (_fb/…json)
+// и сразу сообщение владельцу в Telegram. Имя и почту не берём — только id входа, если человек вошёл.
+// ---------------------------------------------------------------------------
+const opinionLimited = makeLimiter(4);
+const FB_KINDS = ['bug', 'idea', 'complaint', 'question'];
+const FB_FACE = ['', '😞', '🙁', '😐', '🙂', '😍'];
+const FB_KIND_RU = { bug: '🐞 Ошибка', idea: '💡 Предложение', complaint: '⚠️ Жалоба', question: '❓ Вопрос' };
+const FB_RECENT = []; // последние 30 — для /diag?fb=1
+function cleanOpinion(b) {
+    const x = b && typeof b === 'object' ? b : {};
+    const score = Number(x.score);
+    const kind = FB_KINDS.includes(x.kind) ? x.kind : null;
+    const text = typeof x.text === 'string' ? x.text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, 1000) : '';
+    if (!(Number.isInteger(score) && score >= 1 && score <= 5) && !text) return null;
+    return {
+        score: Number.isInteger(score) && score >= 1 && score <= 5 ? score : null, kind, text,
+        from: x.from === 'menu' ? 'menu' : 'popup', lang: ['tg', 'ru', 'uz'].includes(x.lang) ? x.lang : 'tg',
+        page: typeof x.page === 'string' ? x.page.slice(0, 60).replace(/[^\p{L}\p{N} .,:/_\-–—«»()]/gu, '') : ''
+    };
+}
+async function handleOpinion(req, res) {
+    if (opinionLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
+    const fb = cleanOpinion(req.body);
+    if (!fb) return res.status(400).json({ ok: false, error: 'empty' });
+    let user = null;
+    try { user = await getUser(req); } catch (e) { user = null; }
+    const rec = { at: new Date().toISOString(), ...fb, user: user ? user.id : null };
+    FB_RECENT.unshift(rec); FB_RECENT.length = Math.min(FB_RECENT.length, 30);
+    let saved = false;
+    if (adsOn()) {
+        try {
+            await ensurePhotoBucket();
+            const name = `_fb/${rec.at.replace(/[:.]/g, '-')}-${crypto.randomBytes(3).toString('hex')}.json`;
+            const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${PHOTO_BUCKET}/${name}`, { method: 'POST', headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }), 10000);
+            saved = r.ok;
+        } catch (err) { console.warn(`[opinion save]: ${scrub(err && err.message || err)}`); }
+    }
+    const msg = [`📝 iZamoN — отзыв ${fb.from === 'menu' ? '(меню)' : '(окно)'}`, fb.score ? `Оценка: ${FB_FACE[fb.score]} ${fb.score}/5` : '', fb.kind ? FB_KIND_RU[fb.kind] : '',
+        fb.text ? `«${fb.text}»` : '', `Язык: ${fb.lang}${fb.page ? ' · ' + fb.page : ''}${user ? ' · вошёл' : ''}`].filter(Boolean).join('\n');
+    let sent = false;
+    try { for (const id of await adminIds()) if (await notifySeller(id, msg)) sent = true; } catch (e) { /* не страшно */ }
+    return res.json({ ok: true, saved, sent });
+}
+app.post('/api/opinion', handleOpinion);
+
+// ---------------------------------------------------------------------------
 // Голос: мягкая озвучка с интонацией (OpenAI TTS). Нет ключа или сбой — сайт сам
 // переключится на голос браузера.
 // ---------------------------------------------------------------------------
@@ -11393,6 +11440,8 @@ async function handleDiag(req, res) {
         const r = await getNews(lang, req.query.topic === 'world' ? 'world' : 'tj', true);
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), lang, n: r.items.length, imgs: r.items.filter(x => x.image).length, report: r.report, cats: req.query.cats ? r.items.slice(0, 30).map(x => `${x.source} [${(x.cats || []).join('|')}] ${x.title.slice(0, 60)}`) : undefined, top: r.items.slice(0, 4).map(x => `${x.source}: ${x.title.slice(0, 70)}`) });
     }
+    // fb=1: последние отзывы с момента запуска сервера (без id входа)
+    if (req.query?.fb === '1') return res.json({ n: FB_RECENT.length, items: FB_RECENT.map(r => ({ at: r.at, score: r.score, kind: r.kind, text: r.text.slice(0, 200), from: r.from, lang: r.lang, page: r.page })) });
     // imp=<ссылка>: что на странице объявления (для разбора «Аз истинод пур кардан» без ИИ): мета, JSON-LD, кусочки с ценой и телефоном
     if (typeof req.query?.imp === 'string' && /^https:\/\//.test(req.query.imp)) {
         try {
