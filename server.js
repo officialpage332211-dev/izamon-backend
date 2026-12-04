@@ -7278,8 +7278,128 @@ function cleanAd(o) {
     };
 }
 
-// Разбор страницы объявления под конкретный сайт (без ИИ). Пока — заготовка; см. ниже.
-function siteAd(url, html) { return null; }
+// Разбор страницы объявления без ИИ (04.12.2026, «Аз истинод пур кардан» для всех сайтов, откуда берём объявления).
+// paydo.tj, savdo.tj, somon.tj, ola.tj кладут в страницу данные объявления (JSON-LD: Product → name, description, offers, image,
+// additionalProperty); rg.tj — таблицу «название — значение» и фото в слайдере. Берём только то, что написано на странице.
+const LD_AD_TYPE = /^(?:Product|IndividualProduct|Vehicle|Car|Offer|Apartment|House|SingleFamilyResidence|Accommodation|RealEstateListing|Residence|Service)$/;
+const COND_KEY = /^(?:состояние|ҳолат|холат|holati?|condition)$/i;
+function ldText(v) {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'string' || typeof v === 'number') return String(v);
+    if (typeof v === 'object') return ldText(v.name || v.value || v['@value'] || '');
+    return '';
+}
+function ldQty(v, unit) {
+    if (!v) return '';
+    if (typeof v !== 'object') return String(v) + (unit ? ' ' + unit : '');
+    const n = ldText(v.value);
+    return n ? n + ' ' + (v.unitText || unit || '').replace(/^KMT$/i, 'км').replace(/^MTK$/i, 'м²') : '';
+}
+function adCurrency(v) {
+    const s = String(v || '').trim();
+    if (/^(?:TJS|сом|сомонӣ|сомони|смн|с)\.?$/i.test(s)) return 'TJS';
+    if (/^(?:USD|\$|долл)/i.test(s)) return 'USD';
+    if (/^(?:RUB|₽|руб)/i.test(s)) return 'RUB';
+    if (/^(?:UZS|сўм|so'm)/i.test(s)) return 'UZS';
+    return /^[A-Z]{3}$/.test(s) ? s : null;
+}
+// «400 000 сом.» → { price: 400000, currency: 'TJS' }
+function priceText(t) {
+    const s = String(t || '').replace(/ /g, ' ');
+    const m = s.match(/(\d[\d\s.,]*)\s*(сом(?:онӣ|они)?\.?|смн|с\.|TJS|\$|USD|долл\S*|руб\S*|₽)?/i);
+    if (!m) return { price: null, currency: null };
+    const n = Number(m[1].replace(/[\s,]/g, '').replace(/\.(?=\d{3}(?:\D|$))/g, ''));
+    return { price: Number.isFinite(n) && n > 0 ? n : null, currency: m[2] ? adCurrency(m[2].replace(/\.$/, '')) || (/^с/i.test(m[2]) ? 'TJS' : null) : null };
+}
+function ldAd(html, base) {
+    const items = jsonLdItems(html);
+    const it = items.find(i => [].concat(i['@type'] || []).some(t => LD_AD_TYPE.test(String(t))));
+    if (!it) return null;
+    let offer = Array.isArray(it.offers) ? it.offers[0] : it.offers;
+    if ([].concat(it['@type'] || []).includes('Offer')) offer = it;
+    offer = offer && typeof offer === 'object' ? offer : {};
+    const spec = offer.priceSpecification && typeof offer.priceSpecification === 'object' ? offer.priceSpecification : {};
+    const details = [];
+    let condition = null;
+    for (const p of [].concat(it.additionalProperty || [], offer.additionalProperty || [])) {
+        if (!p || typeof p !== 'object') continue;
+        const k = clip(ldText(p.name), 40), v = clip(ldText(p.value) + (p.unitText ? ' ' + p.unitText : ''), 80);
+        if (!k || !v) continue;
+        if (COND_KEY.test(k)) { condition = v; continue; }
+        if (!details.some(d => d.k === k)) details.push({ k, v });
+    }
+    const extra = [['Марка', ldText(it.brand)], ['Модель', ldText(it.model)], ['Год', ldText(it.vehicleModelDate || it.modelDate || it.productionDate).slice(0, 4)],
+        ['Пробег', ldQty(it.mileageFromOdometer, 'км')], ['Двигатель', ldQty(it.vehicleEngine && (it.vehicleEngine.engineDisplacement || it.vehicleEngine), '')],
+        ['Топливо', ldText(it.fuelType)], ['Коробка', ldText(it.vehicleTransmission)], ['Кузов', ldText(it.bodyType)], ['Цвет', ldText(it.color)],
+        ['Комнат', ldText(it.numberOfRooms)], ['Площадь', ldQty(it.floorSize, 'м²')], ['Этаж', ldText(it.floorLevel)]];
+    for (const [k, v] of extra) if (v && v.trim() && !/^\[object/.test(v) && !details.some(d => d.k === k)) details.push({ k, v: v.trim() });
+    if (!condition) {
+        const c = String(offer.itemCondition || it.itemCondition || '');
+        condition = /NewCondition/i.test(c) ? 'Новый' : /UsedCondition|Refurbished/i.test(c) ? 'Б/у' : null;
+    }
+    const area = offer.areaServed || it.areaServed;
+    const addr = it.address || (offer.availableAtOrFrom && offer.availableAtOrFrom.address) || (it.contentLocation && it.contentLocation.address);
+    const location = ldText(area) || (addr && typeof addr === 'object' ? [addr.addressLocality, addr.streetAddress].map(ldText).filter(Boolean).join(', ') : ldText(addr)) || null;
+    const images = [];
+    for (const x of [].concat(it.image || [])) { const u = absImageUrl(typeof x === 'string' ? x : x && (x.contentUrl || x.url), base); if (u && !images.includes(u)) images.push(u); }
+    return {
+        title: ldText(it.name), description: ldText(it.description), price: offer.price ?? offer.lowPrice ?? spec.price ?? null,
+        currency: adCurrency(offer.priceCurrency || spec.priceCurrency), condition, location, details, images,
+        catText: [].concat(it.category || []).map(ldText).join(' ')
+    };
+}
+// rg.tj: <h1>, строки «<div class="… rg-item-name">Цена объекта</div><div class="… rg-item-value …">400 000 сом.</div>»,
+// фото — <img class="rsImg" src="/data/rg.tj/data/…/0_orig.jpg">, текст — meta description.
+function rgAd(html, base) {
+    const rows = [...html.matchAll(/<div class="[^"]*rg-item-name[^"]*">([\s\S]*?)<\/div>\s*<div class="[^"]*rg-item-value[^"]*">([\s\S]*?)<\/div>/g)]
+        .map(m => ({ k: htmlText(m[1]).replace(/:$/, ''), v: htmlText(m[2]) })).filter(r => r.k && r.v && r.k.length <= 40);
+    let price = null, currency = null, location = null;
+    const details = [];
+    for (const r of rows) {
+        if (/^цена/i.test(r.k)) { const p = priceText(r.v); price = p.price; currency = p.currency; continue; }
+        if (/^(?:город|шаҳр|район|адрес|ориентир|местоположение)$/i.test(r.k)) { location = location ? location + ', ' + r.v : r.v; continue; }
+        if (/телефон|контакт|e-?mail|просмотр|номер объявления|дата/i.test(r.k)) continue;
+        if (!details.some(d => d.k === r.k)) details.push({ k: r.k, v: r.v });
+    }
+    // фото лежат на rg.tj (так их отдаёт og:image и лента), а не на поддомене города
+    const images = [];
+    for (const m of html.matchAll(/<img[^>]+class="rsImg"[^>]*src="([^"]+)"/g)) { const u = absImageUrl(m[1], 'https://rg.tj/'); if (u && !images.includes(u)) images.push(u); }
+    const og = absImageUrl(metaContent(html, 'og:image'), 'https://rg.tj/');
+    if (og && !images.length) images.push(og);
+    const h1 = htmlText((html.match(/<h1[^>]*>([\s\S]{0,300}?)<\/h1>/i) || [])[1]);
+    return { title: metaContent(html, 'og:title') || h1, description: metaContent(html, 'description'), price, currency, condition: null, location, details, images, catText: h1 };
+}
+// Город, если сайт не дал его отдельно: «… в Душанбе», «(регион Душанбе)», «: Душанбе |» в заголовке или описании страницы
+const AD_CITIES = ['Душанбе', 'Худжанд', 'Хуҷанд', 'Бохтар', 'Куляб', 'Кӯлоб', 'Истаравшан', 'Турсунзаде', 'Вахдат', 'Ваҳдат', 'Гиссар', 'Ҳисор', 'Пенджикент', 'Панҷакент', 'Канибадам', 'Конибодом', 'Исфара', 'Хорог', 'Нурек', 'Норак', 'Яван', 'Рогун', 'Бустон', 'Гулистон', 'Дангара', 'Рудаки', 'Вахш', 'Шахринав', 'Бободжон Гафуров', 'Гафуров', 'Джаббор Расулов', 'Спитамен', 'Зафаробод', 'Муминабад', 'Фархор', 'Пяндж', 'Шахритус', 'Кабодиён', 'Абдурахмони Джоми', 'Восе', 'Дусти', 'Файзабад', 'Нуробод', 'Рашт', 'Тавильдара', 'Мургаб', 'Ишкашим', 'Айни'];
+function adCity(text) {
+    const t = String(text || '');
+    let best = null, at = Infinity;
+    for (const c of AD_CITIES) { const i = t.search(new RegExp(`(?<![\\p{L}])${c}`, 'u')); if (i >= 0 && i < at) { best = c; at = i; } }
+    return best;
+}
+function crumbs(html) {
+    for (const it of jsonLdItems(html)) {
+        if (![].concat(it['@type'] || []).includes('BreadcrumbList')) continue;
+        const names = [].concat(it.itemListElement || []).map(x => ldText(x && (x.name || x.item && x.item.name))).filter(Boolean);
+        return names.slice(1, -1).join(' ');
+    }
+    return '';
+}
+function siteAd(url, html) {
+    let host = '';
+    try { host = new URL(url).hostname.toLowerCase(); } catch { return null; }
+    const h = String(html || '');
+    const raw = /(^|\.)rg\.tj$/.test(host) ? rgAd(h, url) : ldAd(h, url);
+    if (!raw || !(raw.title || raw.description || raw.price)) return null;
+    if (!raw.catText) raw.catText = crumbs(h);
+    if (!raw.location) raw.location = adCity(`${metaContent(h, 'og:title')} ${metaContent(h, 'description')} ${(h.match(/<title[^>]*>([\s\S]{0,300}?)<\/title>/i) || [])[1] || ''}`);
+    const ad = cleanAd({ ...raw, image: raw.images[0] || null });
+    const byCat = raw.catText ? guessCategory(raw.catText) : 'other';
+    if (byCat !== 'other') ad.category = byCat;
+    ad.description = clip(raw.description, 1500);
+    ad.images = raw.images.slice(0, 10);
+    return ad;
+}
 function metaAd(html) {
     const ld = jsonLdItems(html).find(i => i.offers || i.name) || {};
     const offer = Array.isArray(ld.offers) ? ld.offers[0] : (ld.offers || {});
@@ -7368,15 +7488,20 @@ async function handleImport(req, res) {
 
     let page;
     try {
-        page = await fetchPage(url);
+        page = await fetchPage(url, { cap: 2500000, timeoutMs: 15000 }); // ola.tj отдаёт ~750 КБ и думает до 8 с
     } catch (err) {
-        return res.status(422).json({ error: 'fetch_failed', message: String(err.message).slice(0, 120) });
+        // somon.tj (с 03.12.2026) не отдаёт страницы нашему серверу — говорим прямо, чтобы человек заполнил сам
+        const blocked = /ответил 40[13]/.test(String(err.message));
+        return res.status(422).json({ error: blocked ? 'blocked' : 'fetch_failed', message: String(err.message).slice(0, 120) });
     }
 
+    // 04.12.2026: сначала — данные, которые сайт сам положил в страницу (без ИИ); ИИ — только если их нет
+    let site = null;
+    try { site = siteAd(page.url, page.html); } catch (err) { console.warn(`[import site Сбой]: ${err.message}`); }
     const base = metaAd(page.html);
-    let ad = base;
-    let method = 'meta';
-    try {
+    let ad = site ? { ...base, ...Object.fromEntries(Object.entries(site).filter(([, v]) => v !== null && v !== '' && !(Array.isArray(v) && !v.length))) } : base;
+    let method = site ? 'site' : 'meta';
+    if (!site) try {
         const llm = await extractAdWithLlm({
             url: page.url,
             og_title: metaContent(page.html, 'og:title'),
@@ -7397,7 +7522,7 @@ async function handleImport(req, res) {
         return res.status(422).json({ error: 'no_data' });
     }
     // Все фото объявления (до 10) — для альбома в Telegram-канале. В форме остаётся первое фото, как раньше.
-    try { ad.images = importPhotos(page.html, page.url, ad.image); } catch { ad.images = []; }
+    try { ad.images = site && site.images && site.images.length >= 2 ? site.images.slice(0, 10) : importPhotos(page.html, page.url, ad.image); } catch { ad.images = []; }
     const result = { ok: true, ad, source: page.url, method };
     importCache.set(url, result, 60 * MIN);
     return res.json(result);
