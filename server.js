@@ -11240,6 +11240,15 @@ async function handleDiag(req, res) {
         const r = await getNews(lang, req.query.topic === 'world' ? 'world' : 'tj', true);
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), lang, n: r.items.length, imgs: r.items.filter(x => x.image).length, report: r.report, cats: req.query.cats ? r.items.slice(0, 30).map(x => `${x.source} [${(x.cats || []).join('|')}] ${x.title.slice(0, 60)}`) : undefined, top: r.items.slice(0, 4).map(x => `${x.source}: ${x.title.slice(0, 70)}`) });
     }
+    // Telegram владельца: подключён ли (ownertg=1) и пробное сообщение (ownerping=1) — для проверки предупреждений
+    if (req.query?.ownertg === '1' || req.query?.ownerping === '1') {
+        const ids = await adminIds();
+        let linked = 0;
+        try { for (const id of ids) { const r = await sb(`seller_tg?select=chat_id&user_id=eq.${encodeURIComponent(id)}&limit=1`); if (r && r[0] && r[0].chat_id) linked++; } } catch (e) {}
+        let sent = null;
+        if (req.query.ownerping === '1') { OWNER_ALERTS.delete('ping'); sent = await alertOwner('ping', '✅ iZamoN: Telegram подключён. Сюда придёт предупреждение, если на OpenAI закончатся деньги.'); }
+        return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), admins: ids.length, linked, sent, moneyAlertAt: OWNER_ALERTS.get('openai-money') ? new Date(OWNER_ALERTS.get('openai-money')).toISOString() : null });
+    }
     // запасной источник мест: /diag?osm=pharmacy&lang=tg — что даёт карта OpenStreetMap
     if (req.query?.osm) {
         const dbg = {}, key = String(req.query.osm), lg = ['tg', 'ru', 'uz'].includes(req.query.lang) ? req.query.lang : 'tg';
