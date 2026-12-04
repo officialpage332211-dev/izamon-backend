@@ -3017,7 +3017,8 @@ function cardHtml(it, kind, lang) {
     // Номер объявления iZamoN: по нему сайт показывает кнопку заявки (только у объявлений, которые лежат у нас)
     const adAttr = it.adId && /^\d{1,15}$/.test(it.adId) ? ` data-ad="${it.adId}"${/^[0-9a-f]{12}$/.test(it.sellerKey || '') ? ` data-sk="${it.sellerKey}"` : ''}` : '';
     const tierAttr = it.tier && PROMO_RANK[it.tier] ? ` data-tier="${it.tier}"` : ''; // рамка и значок ULTRA / VIP / TOP рисует сайт
-    return `<div class="iz-lc"${sortAttrs}${fullAttr}${adAttr}${tierAttr}>${parts.join('')}</div>`;
+    const catAttr = it.adId && /^[a-z]{3,12}$/.test(it.cat || '') ? ` data-cat="${it.cat}"` : ''; // раздел своего объявления: «Фармоиш / Брон» только у услуг
+    return `<div class="iz-lc"${sortAttrs}${fullAttr}${adAttr}${tierAttr}${catAttr}>${parts.join('')}</div>`;
 }
 
 // Характеристики своего объявления: строки «• Подпись: значение» из описания (форма «Гузоштани эълон» кладёт их в начало). Максимум 4 плитки.
@@ -3062,7 +3063,7 @@ function ownItems(rows, lang) {
             video: ourVideo(a.video_url) || '',
             _cat: String(a.category || '')
         };
-    }).map(it => { const c = it._cat; delete it._cat; return c === 'estate' ? { ...it, ...estateSlots(it, lang || 'ru', 'estate') } : c === 'transport' ? { ...it, ...carSlots(it, lang || 'ru') } : it; });
+    }).map(it => { const c = it._cat; delete it._cat; if (/^[a-z]{3,12}$/.test(c)) it.cat = c; return c === 'estate' ? { ...it, ...estateSlots(it, lang || 'ru', 'estate') } : c === 'transport' ? { ...it, ...carSlots(it, lang || 'ru') } : it; });
 }
 
 function ownCards(rows, lang) {
