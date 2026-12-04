@@ -7246,7 +7246,7 @@ const CATEGORIES = ['estate', 'transport', 'goods', 'finance', 'other'];
 // Категория по словам, если модель недоступна: машина → транспорт и т.д.
 function guessCategory(text) {
     const t = String(text || '').toLowerCase();
-    if (/машин|мошин|авто|toyota|kia|hyundai|chevrolet|mercedes|bmw|lexus|opel|nissan|honda|daewoo|ваз|лада|запчаст|шина|диск|mashina|avto/.test(t)) return 'transport';
+    if (/машин|мошин|авто|toyota|kia|hyundai|chevrolet|mercedes|bmw|lexus|opel|nissan|honda|daewoo|(?:^|[^а-яёӣӯҳқғҷ])(?:ваз|лада|шин[аы]|диск[иа]?)(?![а-яёӣӯҳқғҷ])|запчаст|mashina|avto/.test(t)) return 'transport'; // «вазнро» (тадж. «вес») — не ВАЗ
     if (/квартир|хона|дом(?![а-яё])|участ|замин|офис|ҳуҷра|комнат|кв\.?\s*м|м²|xonadon|kvartira|uy(?![a-z])/.test(t)) return 'estate';
     if (/телефон|iphone|samsung|xiaomi|ноутбук|телевиз|холодил|мебел|диван|шкаф|либос|одежд|кроссов|платье|техника/.test(t)) return 'goods';
     return 'other';
@@ -7358,12 +7358,13 @@ function rgAd(html, base) {
     for (const r of rows) {
         if (/^цена/i.test(r.k)) { const p = priceText(r.v); price = p.price; currency = p.currency; continue; }
         if (/^(?:город|шаҳр|район|адрес|ориентир|местоположение)$/i.test(r.k)) { location = location ? location + ', ' + r.v : r.v; continue; }
-        if (/телефон|контакт|e-?mail|просмотр|номер объявления|дата/i.test(r.k)) continue;
+        if (/телефон|контакт|e-?mail|просмотр|номер объявления|дата|^раздел$|^категория$|^операция$|^тип объявления$|^рубрика$/i.test(r.k)) continue;
         if (!details.some(d => d.k === r.k)) details.push({ k: r.k, v: r.v });
     }
     // фото лежат на rg.tj (так их отдаёт og:image и лента), а не на поддомене города
     const images = [];
     for (const m of html.matchAll(/<img[^>]+class="rsImg"[^>]*src="([^"]+)"/g)) { const u = absImageUrl(m[1], 'https://rg.tj/'); if (u && !images.includes(u)) images.push(u); }
+    if (location) location = [...new Set(location.split(',').map(x => x.trim()).filter(x => x && !/^(?:таджикистан|тоҷикистон|tojikiston)$/i.test(x)))].join(', ') || null;
     const og = absImageUrl(metaContent(html, 'og:image'), 'https://rg.tj/');
     if (og && !images.length) images.push(og);
     const h1 = htmlText((html.match(/<h1[^>]*>([\s\S]{0,300}?)<\/h1>/i) || [])[1]);
@@ -7385,6 +7386,23 @@ function crumbs(html) {
     }
     return '';
 }
+// Сайт обрезал описание («…28/2…») — полный текст обычно есть на самой странице (paydo.tj: <p>…</p> под фото)
+function fullText(html, short) {
+    const head = String(short || '').replace(/(?:…|\.\.\.)\s*$/, '').trim();
+    if (head === String(short || '').trim() || head.length < 20) return short;
+    const key = head.slice(0, 50);
+    let at = 0, best = short;
+    for (let i = 0; i < 8; i++) {
+        const k = html.indexOf(key, at);
+        if (k < 0) break;
+        at = k + key.length;
+        if (/content=["'][^"']*$/.test(html.slice(Math.max(0, k - 400), k))) continue; // внутри <meta content="…">
+        const end = html.slice(k).search(/<\/(?:p|div|section|article)>/i);
+        const txt = htmlText(html.slice(k, k + (end > 0 ? Math.min(end, 6000) : 3000)).replace(/<br\s*\/?>/gi, '\n'));
+        if (txt.length > best.length && txt.startsWith(head.slice(0, 30))) best = txt;
+    }
+    return best;
+}
 function siteAd(url, html) {
     let host = '';
     try { host = new URL(url).hostname.toLowerCase(); } catch { return null; }
@@ -7392,10 +7410,11 @@ function siteAd(url, html) {
     const raw = /(^|\.)rg\.tj$/.test(host) ? rgAd(h, url) : ldAd(h, url);
     if (!raw || !(raw.title || raw.description || raw.price)) return null;
     if (!raw.catText) raw.catText = crumbs(h);
+    raw.description = fullText(h, raw.description);
     if (!raw.location) raw.location = adCity(`${metaContent(h, 'og:title')} ${metaContent(h, 'description')} ${(h.match(/<title[^>]*>([\s\S]{0,300}?)<\/title>/i) || [])[1] || ''}`);
     const ad = cleanAd({ ...raw, image: raw.images[0] || null });
-    const byCat = raw.catText ? guessCategory(raw.catText) : 'other';
-    if (byCat !== 'other') ad.category = byCat;
+    // раздел сайта, потом название, потом текст: слова из описания путают чаще всего
+    ad.category = [raw.catText, ad.title, ad.description].map(guessCategory).find(c => c !== 'other') || 'other';
     ad.description = clip(raw.description, 1500);
     ad.images = raw.images.slice(0, 10);
     return ad;
