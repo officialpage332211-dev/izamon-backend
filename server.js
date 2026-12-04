@@ -5275,7 +5275,7 @@ const OSM_SETS = {
     tailor: ['["shop"="tailor"]', '["craft"="tailor"]', '["craft"="dressmaker"]'],
     travel: ['["shop"="travel_agency"]', '["office"="travel_agent"]']
 };
-const OSM_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const OSM_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const OSM_CACHE = new Map(); // key → { at, p, bad }
 const OSM_TTL = 12 * 60 * MIN, OSM_BAD_TTL = 10 * MIN;
 const OSM_CITIES = [['Душанбе', 'Душанбе', 'Dushanbe', 38.5598, 68.7870], ['Хуҷанд', 'Худжанд', 'Xo‘jand', 40.2826, 69.6222], ['Бохтар', 'Бохтар', 'Bokhtar', 37.8364, 68.7803],
@@ -5329,17 +5329,20 @@ async function osmFetch(key) {
     const sets = OSM_SETS[key];
     if (!sets) return [];
     const q = `[out:json][timeout:25];area["ISO3166-1"="TJ"][admin_level="2"]->.tj;(${sets.map(s => `nwr${s}["name"](area.tj);`).join('')});out center tags 500;`;
-    let lastErr = null;
-    for (const u of OSM_URLS) {
-        try {
-            const r = await withTimeout(fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'iZamoN/1.0 (+https://izamon.vercel.app)' }, body: 'data=' + encodeURIComponent(q) }), 28000);
-            if (!r.ok) { lastErr = new Error(`overpass ${r.status}`); continue; }
-            const d = await r.json();
-            return Array.isArray(d && d.elements) ? d.elements : [];
-        } catch (err) { lastErr = err; }
-    }
-    throw lastErr || new Error('overpass failed');
+    // зеркала карты — одновременно: какое первым ответит, то и берём (одно бывает недоступно или медленное)
+    const one = async u => {
+        let r;
+        try { r = await withTimeout(fetch(u + '?data=' + encodeURIComponent(q), { headers: { 'User-Agent': 'iZamoN/1.0 (+https://izamon.vercel.app)', Accept: 'application/json' } }), 30000); }
+        catch (err) { throw new Error(`${hostOf(u)}: ${err && err.cause && (err.cause.code || err.cause.message) || err && err.message || err}`); }
+        if (!r.ok) throw new Error(`${hostOf(u)}: ${r.status}`);
+        const d = await r.json();
+        if (!Array.isArray(d && d.elements)) throw new Error(`${hostOf(u)}: no elements`);
+        return d.elements;
+    };
+    try { return await Promise.any(OSM_URLS.map(one)); }
+    catch (err) { throw new Error((err && err.errors || [err]).map(e => String(e && e.message || e).slice(0, 80)).join(' | ')); }
 }
+
 function osmPlaces(key, lang = 'tg', debug = null) {
     if (!OSM_SETS[key] || process.env.OSM_FALLBACK === 'off') return Promise.resolve([]);
     let hit = OSM_CACHE.get(key);
