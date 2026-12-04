@@ -7397,6 +7397,8 @@ function fullText(html, short) {
         if (k < 0) break;
         at = k + key.length;
         if (/content=["'][^"']*$/.test(html.slice(Math.max(0, k - 400), k))) continue; // внутри <meta content="…">
+        const pre = html.slice(0, k);
+        if (pre.lastIndexOf('<script') > pre.lastIndexOf('</script>')) continue; // внутри данных скрипта (paydo.tj: JSON страницы)
         const end = html.slice(k).search(/<\/(?:p|div|section|article)>/i);
         const txt = htmlText(html.slice(k, k + (end > 0 ? Math.min(end, 6000) : 3000)).replace(/<br\s*\/?>/gi, '\n'));
         if (txt.length > best.length && txt.startsWith(head.slice(0, 30))) best = txt;
