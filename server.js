@@ -5311,6 +5311,7 @@ function osmItems(elements, key, lang) {
         const name = String((lang === 'tg' && t['name:tg']) || (lang === 'ru' && t['name:ru']) || (lang === 'uz' && t['name:uz']) || t.name || '').trim();
         if (!name || name.length > 90) continue;
         if (key === 'food' && OSM_NOT_HALAL.test(name)) continue;
+        if (/^(?:АТС|ATS|ПС|ТП)(?![\p{L}])/u.test(name)) continue; // узлы связи и подстанции, ошибочно отмеченные на карте
         // парикмахерские — только мужские (решение владельца): помечено на карте или видно по названию
         if (key === 'barber') {
             const male = t.male === 'yes' || t.hairdresser === 'barber' || /barber|барбер|мужск|мардона|erkak|(?<![\p{L}])men(?![\p{L}])/iu.test(name);
@@ -5451,9 +5452,13 @@ async function searchListings({ kind, lang, date, query, debug, somon, spread, f
         catch (err) { console.warn(`[listings Сбой]: ${err && err.status || ''} ${scrub(err && err.message || err)}`); items = []; }
     }
     // ИИ ничего не дал (нет денег, сбой, лимит) — места с открытой карты OpenStreetMap, без ИИ (готовые карточки, без перевода и проверки страниц)
-    if (!items.length && opts && opts.osm && (!somon || !few.length)) {
+    // с досок нашлось 1–2 объявления (few) — они впереди, места с карты — после них
+    if (!items.length && opts && opts.osm && few.length < 3) {
         const fromMap = await osmPlaces(opts.osm, lang, debug);
-        if (fromMap.length) return fromMap.slice(0, opts.max || 12);
+        if (fromMap.length) {
+            const head = few.length ? await finishItems(few, kind, lang, debug, somon && somon.fixed || '') : [];
+            return head.concat(fromMap).slice(0, opts.max || 12);
+        }
     }
     // opts.dropPoints: строки карточки, которые в этом разделе не показываем (у переводов — комиссии и тарифы: они меняются, а поиск их путает)
     if (opts && opts.dropPoints) items = items.map(it => ({ ...it, points: (it.points || []).filter(p => !opts.dropPoints.test(p)) }));
