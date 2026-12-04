@@ -5284,6 +5284,17 @@ const OSM_CITIES = [['Душанбе', 'Душанбе', 'Dushanbe', 38.5598, 68
     ['Хоруғ', 'Хорог', 'Xorug‘', 37.4893, 71.5531], ['Исфара', 'Исфара', 'Isfara', 40.1265, 70.6253], ['Конибодом', 'Канибадам', 'Konibodom', 40.2941, 70.4312],
     ['Норак', 'Нурек', 'Norak', 38.3887, 69.3214], ['Данғара', 'Дангара', 'Dang‘ara', 38.0995, 69.3365], ['Роғун', 'Рогун', 'Rog‘un', 38.6990, 69.7540]];
 const OSM_HOURS = { tg: 'Вақти корӣ', ru: 'Часы работы', uz: 'Ish vaqti' }, OSM_SITE = { tg: 'Сомона', ru: 'Сайт', uz: 'Sayt' }, OSM_ROUND = { tg: 'шабонарӯзӣ', ru: 'круглосуточно', uz: 'kecha-kunduz' };
+// часы с карты («Mo-Fr 08:00-17:00; Sa 08:00-13:00») — днями на языке сайта; «Mo-Su …» — «ҳар рӯз …»
+const OSM_DAYS = { tg: { Mo: 'Дш', Tu: 'Сш', We: 'Чш', Th: 'Пш', Fr: 'Ҷм', Sa: 'Шб', Su: 'Яш', every: 'ҳар рӯз', off: 'истироҳат' },
+    ru: { Mo: 'Пн', Tu: 'Вт', We: 'Ср', Th: 'Чт', Fr: 'Пт', Sa: 'Сб', Su: 'Вс', every: 'ежедневно', off: 'выходной' },
+    uz: { Mo: 'Du', Tu: 'Se', We: 'Ch', Th: 'Pa', Fr: 'Ju', Sa: 'Sh', Su: 'Ya', every: 'har kuni', off: 'dam olish' } };
+function osmHours(h, lang) {
+    const D = OSM_DAYS[lang] || OSM_DAYS.ru;
+    if (h === '24/7') return OSM_ROUND[lang] || OSM_ROUND.ru;
+    return h.replace(/\s+/g, ' ').replace(/Mo\s*-\s*Su\b/g, D.every).replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su)\b/g, d => D[d]).replace(/\boff\b/gi, D.off)
+        .replace(/\s*-\s*/g, '–').replace(/;\s*/g, '; ').slice(0, 70);
+}
+const OSM_GENERIC = /^(?:аптека|дорухона|pharmacy|почта|post|post office|садик|сад|боғча|богча|кӯдакистон|кафе|cafe|café|ресторан|restaurant|ошхона|клиника|clinic|поликлиника|больница|ателье|парикмахерская|ветаптека|ветеринар)\s*(?:№|#|no\.?)?\s*\d*$/iu;
 const OSM_NOT_HALAL = /(?<![\p{L}])(?:bar|бар|pub|паб|пив[оа]|beer|wine|вин[оа]|lounge|лаунж|караоке|karaoke|кальян|hookah|nightclub|ночной клуб)(?![\p{L}])/iu;
 function osmCity(t, lat, lon, lang) {
     const li = lang === 'ru' ? 1 : lang === 'uz' ? 2 : 0;
@@ -5314,12 +5325,13 @@ function osmItems(elements, key, lang) {
         const hours = String(t.opening_hours || '').trim();
         const site = String(t.website || t['contact:website'] || '').trim();
         const points = [];
-        if (hours) points.push(`${OSM_HOURS[lang] || OSM_HOURS.ru}: ${hours === '24/7' ? OSM_ROUND[lang] || OSM_ROUND.ru : hours.slice(0, 60)}`);
+        if (hours) points.push(`${OSM_HOURS[lang] || OSM_HOURS.ru}: ${osmHours(hours, lang)}`);
         if (/^https?:\/\/[^\s"'<>]{4,120}$/i.test(site)) points.push(`${OSM_SITE[lang] || OSM_SITE.ru}: ${site.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')}`);
         out.push({
             title: name, price: '', place: [city.name, street].filter(Boolean).join(', '), contact: /\d{6,}/.test(phone.replace(/\D/g, '')) ? phone : '', who: '',
             url: `https://www.openstreetmap.org/${el.type}/${el.id}`, points, date: '', image: '',
-            _rank: (city.dushanbe ? 0 : 10) + (phone ? 0 : 3) + (hours ? 0 : 1) + (street ? 0 : 1)
+            // сначала Душанбе; внутри — у кого есть телефон, адрес и часы; «Почта», «садик» без имени — в конец
+            _rank: (city.dushanbe ? 0 : 10) + (phone ? 0 : 3) + (hours ? 0 : 1) + (street ? 0 : 1) + (OSM_GENERIC.test(name) ? 6 : 0) + (/^[A-ZА-ЯЁ\d\s\/№#-]{2,8}$/.test(name) ? 4 : 0)
         });
     }
     out.sort((a, b) => a._rank - b._rank);
