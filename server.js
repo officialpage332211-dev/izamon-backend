@@ -7278,6 +7278,8 @@ function cleanAd(o) {
     };
 }
 
+// Разбор страницы объявления под конкретный сайт (без ИИ). Пока — заготовка; см. ниже.
+function siteAd(url, html) { return null; }
 function metaAd(html) {
     const ld = jsonLdItems(html).find(i => i.offers || i.name) || {};
     const offer = Array.isArray(ld.offers) ? ld.offers[0] : (ld.offers || {});
@@ -10979,7 +10981,7 @@ async function handleDiag(req, res) {
     if (req.query?.boardq) {
         const host = String(req.query.boardq).toLowerCase(), q = String(req.query.q || '').slice(0, 60), url = boardUrl({ host, q });
         if (!url) return res.status(400).json({ error: 'bad host/q' });
-        try { const list = await boardGet(host, url); return res.json({ url, n: list.length, items: list.slice(0, 20).map(a => [String(a.title).slice(0, 70), a.price, a.location]) }); }
+        try { const list = await boardGet(host, url); return res.json({ url, n: list.length, items: list.slice(0, 20).map(a => [String(a.title).slice(0, 70), a.price, a.location, req.query.urls === '1' ? a.url : undefined]) }); }
         catch (e) { return res.json({ url, error: String(e.message || e).slice(0, 120) }); }
     }
     if (req.query?.boardraw) {
@@ -11244,6 +11246,15 @@ async function handleDiag(req, res) {
         const lang = ['tg', 'ru', 'uz'].includes(req.query.lang) ? req.query.lang : 'tg';
         const r = await getNews(lang, req.query.topic === 'world' ? 'world' : 'tj', true);
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), lang, n: r.items.length, imgs: r.items.filter(x => x.image).length, report: r.report, cats: req.query.cats ? r.items.slice(0, 30).map(x => `${x.source} [${(x.cats || []).join('|')}] ${x.title.slice(0, 60)}`) : undefined, top: r.items.slice(0, 4).map(x => `${x.source}: ${x.title.slice(0, 70)}`) });
+    }
+    // imp=<ссылка>: что на странице объявления (для разбора «Аз истинод пур кардан» без ИИ): мета, JSON-LD, кусочки с ценой и телефоном
+    if (typeof req.query?.imp === 'string' && /^https:\/\//.test(req.query.imp)) {
+        try {
+            const page = await fetchPage(String(req.query.imp).slice(0, 400));
+            const h = page.html, around = (re, n = 3, w = 160) => [...h.matchAll(re)].slice(0, n).map(m => h.slice(Math.max(0, m.index - w), m.index + w).replace(/\s+/g, ' '));
+            return res.json({ url: page.url, len: h.length, meta: metaAd(h), ogType: metaContent(h, 'og:type'), ld: JSON.stringify(jsonLdItems(h)).slice(0, 1500),
+                site: siteAd(page.url, h), price: around(new RegExp(String(req.query.re || '(?:сомон|TJS|сом\\.|цена|Нарх)'), 'gi')), phone: around(/(?:\+?992|tel:)/g, 2, 80), title: (h.match(/<h1[^>]*>([\s\S]{0,200}?)<\/h1>/i) || [])[1] });
+        } catch (e) { return res.json({ error: String(e.message || e).slice(0, 200) }); }
     }
     // ownerwatchoff=1: выключить сохранённые поиски владельца (его просьба 04.12.2026) — по его чатам в Telegram
     if (req.query?.ownerwatchoff === '1') {
