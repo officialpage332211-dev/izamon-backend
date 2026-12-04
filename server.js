@@ -3016,7 +3016,8 @@ function cardHtml(it, kind, lang) {
     const fullAttr = it.full ? ` data-full="${escapeAttr(it.full)}"` : '';
     // Номер объявления iZamoN: по нему сайт показывает кнопку заявки (только у объявлений, которые лежат у нас)
     const adAttr = it.adId && /^\d{1,15}$/.test(it.adId) ? ` data-ad="${it.adId}"${/^[0-9a-f]{12}$/.test(it.sellerKey || '') ? ` data-sk="${it.sellerKey}"` : ''}` : '';
-    return `<div class="iz-lc"${sortAttrs}${fullAttr}${adAttr}>${parts.join('')}</div>`;
+    const tierAttr = it.tier && PROMO_RANK[it.tier] ? ` data-tier="${it.tier}"` : ''; // рамка и значок ULTRA / VIP / TOP рисует сайт
+    return `<div class="iz-lc"${sortAttrs}${fullAttr}${adAttr}${tierAttr}>${parts.join('')}</div>`;
 }
 
 // Характеристики своего объявления: строки «• Подпись: значение» из описания (форма «Гузоштани эълон» кладёт их в начало). Максимум 4 плитки.
@@ -3056,6 +3057,7 @@ function ownItems(rows, lang) {
             points: adPoints(a.description),
             full: fullText(String(a.description || '').split(/\n/).filter(l => !/^\s*[•·\-*]\s*[^:\n]{2,25}:\s*\S/.test(l)).join('\n')),
             adId: /^\d{1,15}$/.test(String(a.id == null ? '' : a.id)) ? String(a.id) : '',
+            tier: promoTier(a.id),
             image: typeof a.image_url === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(a.image_url) ? a.image_url : '',
             video: ourVideo(a.video_url) || '',
             _cat: String(a.category || '')
@@ -5605,7 +5607,8 @@ function listingsAnswer(items, kind, lang, own, wide = null, spec = null) {
     const label = items.length && items.every(x => x.hotel) ? FOUND_LABEL.hotel : FOUND_LABEL[kind];
     const wn = wide && wide.city && wide.city.names ? (wide.n ? WIDE_NOTE.some : WIDE_NOTE.none)[lang] || null : null;
     const head = `<div class="iz-lh">🔎 ${count} ${label ? label[lang] : ''}${wn ? ' ' + wn(wide.city.names[lang] || wide.city.names.ru, wide.n) : ''}</div>`;
-    const ownList = own && own.length ? ownItems(own, lang) : [];
+    // ULTRA → VIP → TOP — выше остальных своих объявлений (порядок внутри ступени прежний)
+    const ownList = own && own.length ? ownItems(own, lang).sort((a, b) => (PROMO_RANK[b.tier] || 0) - (PROMO_RANK[a.tier] || 0)) : [];
     // Метку «цена ниже, чем у большинства найденных» считаем по всем карточкам выдачи вместе (свои и с других сайтов), только для объявлений
     const flags = kind === 'ads' ? cheapFlags([...ownList, ...items]) : [];
     const sus = kind === 'ads' ? suspectFlags([...ownList, ...items]) : [];
@@ -8078,8 +8081,16 @@ async function handleAdsMine(req, res) {
     if (!user) return res.status(401).json({ ok: false, error: 'login_required', items: [] });
     try {
         const rows = await sb(`ads?select=${await adFields()}&owner=eq.${encodeURIComponent(user.id)}&status=eq.active&order=created_at.desc&limit=50`);
+        // 04.12.2026: у каждого объявления — просмотры и контакты (st: [v, c]) и действующая реклама (promo: { t, u })
+        let md = {};
+        try { md = (await authAdmin(user.id)).app_metadata || {}; } catch (e) {}
+        const sa = md.iz_stats && md.iz_stats.a && typeof md.iz_stats.a === 'object' ? md.iz_stats.a : {}, pa = (STATS_PEND.get(user.id) || {}).a || {}, pr = promoClean(md.iz_promo);
+        const items = (rows || []).map(r => {
+            const id = String(r.id), o = Array.isArray(sa[id]) ? sa[id] : [0, 0], q = pa[id] || [0, 0];
+            return { ...r, st: [(Number(o[0]) || 0) + q[0], (Number(o[1]) || 0) + q[1]], ...(pr[id] ? { promo: pr[id] } : {}) };
+        });
         // days — сколько дней объявление видно в поиске; bumpHours — как часто можно «поднять»
-        return res.json({ ok: true, items: rows || [], days: AD_DAYS, bumpHours: BUMP_EVERY / (60 * MIN) });
+        return res.json({ ok: true, items, days: AD_DAYS, bumpHours: BUMP_EVERY / (60 * MIN), coins: coinMeta({ app_metadata: md }).coins });
     } catch (err) {
         return res.status(503).json({ ok: false, error: 'store_failed' });
     }
@@ -8175,13 +8186,48 @@ async function spendBump(uid, adId) {
     });
 }
 const coinsLimited = makeLimiter(20);
-async function authAdmin(uid, method = 'GET', body) {
+// История монет (04.12.2026): каждое изменение iz_coins записывается здесь, в одном месте, а не в каждой игре отдельно.
+// Сервер всегда сначала читает аккаунт (GET), потом пишет (PUT) под withCoinLock — по прочитанному видно, на сколько изменился баланс.
+// Откуда монеты, угадываем по тому, что ещё поменялось (игра, друг, подъём, сброс), или берём из подсказки hint { k, d }.
+// В аккаунте: iz_clog — последние 60 записей { t, n, k, d }, iz_spent — сколько всего потрачено, iz_bought — куплено (пока 0).
+const MD_SEEN = new Map(); // uid → { md, at } — что прочитали последним
+function coinLogPatch(uid, md, hint) {
+    const seen = MD_SEEN.get(uid);
+    if (!seen || Date.now() - seen.at > 120e3) return; // не знаем, что было до — не гадаем
+    const prev = seen.md || {}, was = Number(prev.iz_coins) || 0, now = Number(md.iz_coins) || 0, n = r1(now - was);
+    if (!n) return;
+    const ch = key => JSON.stringify(prev[key] ?? null) !== JSON.stringify(md[key] ?? null);
+    let k = hint && hint.k, d = hint && hint.d ? String(hint.d).slice(0, 60) : '';
+    if (!k) {
+        if (ch('iz_reset_at')) k = 'reset';
+        else if (ch('iz_cbump')) k = 'bump';
+        else if (ch('iz_ref_coins') || ch('iz_ref_total') || (!prev.iz_ref_by && md.iz_ref_by)) k = 'friend';
+        else if (ch('iz_game_coins') || ch('iz_narx') || ch('iz_claims')) {
+            k = 'game';
+            const last = Array.isArray(md.iz_claims) ? md.iz_claims[md.iz_claims.length - 1] : '';
+            if (ch('iz_narx')) d = 'narx'; else if (ch('iz_claims') && last) d = String(last).split(/[:|]/)[0].slice(0, 20);
+        } else k = n < 0 ? 'spend' : 'add';
+    }
+    const log = (Array.isArray(md.iz_clog) ? md.iz_clog : []).filter(x => x && typeof x === 'object').concat({ t: new Date().toISOString(), n, k, ...(d ? { d } : {}) }).slice(-60);
+    md.iz_clog = log;
+    if (n < 0 && k !== 'reset') md.iz_spent = r1((Number(md.iz_spent) || 0) - n);
+    if (k === 'reset') { md.iz_spent = 0; md.iz_bought = 0; }
+}
+async function authAdmin(uid, method = 'GET', body, hint) {
+    if (method === 'PUT' && body && body.app_metadata && typeof body.app_metadata === 'object' && 'iz_coins' in body.app_metadata) {
+        try { coinLogPatch(uid, body.app_metadata, hint); } catch (e) {}
+    }
     const r = await withTimeout(fetch(`${SB_URL()}/auth/v1/admin/users/${encodeURIComponent(uid)}`, {
         method, headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json' },
         body: body ? JSON.stringify(body) : undefined
     }), 8000);
     if (!r.ok) { const e = new Error(`auth admin ${r.status}`); e.status = r.status; throw e; }
-    return r.json().catch(() => ({}));
+    const j = await r.json().catch(() => ({}));
+    try {
+        const md = method === 'PUT' && body && body.app_metadata ? body.app_metadata : (j && j.app_metadata);
+        if (md && typeof md === 'object') { if (MD_SEEN.size > 3000) MD_SEEN.clear(); MD_SEEN.set(uid, { md: { ...md }, at: Date.now() }); }
+    } catch (e) {}
+    return j;
 }
 const coinLocks = new Map(); // по одному изменению баланса на человека за раз
 function withCoinLock(uid, fn) {
@@ -8213,6 +8259,126 @@ async function spendCoins(uid, n) {
         return m.coins - n;
     });
 }
+// ---------------------------------------------------------------------------
+// ULTRA · VIP · TOP (04.12.2026, цены владельца): объявление за монеты на время поднимается выше остальных в своём разделе,
+// получает рамку и значок (рамка тем золотее, чем дороже) и попадает в полосу «Эълонҳои махсус» на главной.
+// Где хранится: у хозяина в app_metadata.iz_promo { [id объявления]: { t: 'top'|'vip'|'ultra', u: до какого времени, at } } —
+// без новой таблицы. Для поиска сервер держит общий список в памяти (PROMO_NOW): собирает его со всех аккаунтов раз в 5 минут
+// и сразу дописывает каждую новую покупку.
+// Та же ступень ещё раз — срок прибавляется к оставшемуся; другая ступень — начинается заново (дороже — сразу, дешевле — нельзя,
+// пока действует дорогая, чтобы человек случайно не потерял оплаченное).
+// ---------------------------------------------------------------------------
+const PROMO = { top: { 3: 25 }, vip: { 3: 65, 7: 95, 12: 185 }, ultra: { 3: 135, 7: 225, 12: 395 } };
+const PROMO_RANK = { top: 1, vip: 2, ultra: 3 };
+const COIN_PACKS = [{ n: 100, som: 30 }, { n: 300, som: 80 }, { n: 500, som: 130 }]; // покупка за деньги — «ба наздикӣ» (нет договора с банком)
+const PROMO_NOW = new Map(); // id → { t, u, owner, at }
+const PROMO_LOCAL = new Map(); // покупки с этого запуска (свежее общего списка)
+const promoLimited = makeLimiter(20);
+function promoActive(p, now = Date.now()) { return !!(p && PROMO_RANK[p.t] && Date.parse(p.u) > now); }
+function promoClean(map, now = Date.now()) {
+    const out = {};
+    for (const [id, p] of Object.entries(map && typeof map === 'object' ? map : {})) if (/^\d{1,18}$/.test(id) && promoActive(p, now)) out[id] = { t: p.t, u: p.u, at: p.at || '' };
+    return out;
+}
+function promoTier(id) { const p = PROMO_NOW.get(String(id)); return promoActive(p) ? p.t : ''; }
+let promoRefreshing = null;
+function promoRefresh() {
+    if (promoRefreshing || !adsOn()) return promoRefreshing;
+    promoRefreshing = (async () => {
+        const next = new Map();
+        const users = await boardUsers();
+        for (const u of users) {
+            const md = (u && u.app_metadata) || {};
+            for (const [id, p] of Object.entries(promoClean(md.iz_promo))) next.set(id, { ...p, owner: String(u.id) });
+        }
+        // купленное только что (общий список запоминается на 5 минут) — не теряем
+        for (const [id, p] of PROMO_LOCAL) { if (!promoActive(p)) { PROMO_LOCAL.delete(id); continue; } const o = next.get(id); if (!o || Date.parse(o.at || 0) < Date.parse(p.at || 0)) next.set(id, p); }
+        PROMO_NOW.clear(); for (const [id, p] of next) PROMO_NOW.set(id, p);
+        FEATURED_MEMO.p = null;
+    })().catch(err => console.warn(`[promo refresh]: ${err.message}`)).finally(() => { promoRefreshing = null; });
+    return promoRefreshing;
+}
+if (process.env.NODE_ENV !== 'test') { setTimeout(() => promoRefresh(), 20000).unref(); setInterval(() => promoRefresh(), 5 * MIN).unref(); }
+async function promoBuy(uid, adId, tier, days) {
+    const price = PROMO[tier] && PROMO[tier][days];
+    if (!price) return { bad: true };
+    return withCoinLock(uid, async () => {
+        const u = await authAdmin(uid), md = u.app_metadata || {}, m = coinMeta(u), now = Date.now();
+        const all = promoClean(md.iz_promo, now), cur = all[String(adId)];
+        if (cur && PROMO_RANK[cur.t] > PROMO_RANK[tier]) return { higher: cur };
+        if (m.coins < price) return { no: true, price, coins: m.coins };
+        const start = cur && cur.t === tier ? Date.parse(cur.u) : now;
+        const p = { t: tier, u: new Date(start + days * 864e5).toISOString(), at: new Date(now).toISOString() };
+        all[String(adId)] = p;
+        await authAdmin(uid, 'PUT', { app_metadata: { ...md, iz_coins: r1(m.coins - price), iz_promo: all } }, { k: 'promo', d: `${tier}:${days}:${adId}` });
+        PROMO_LOCAL.set(String(adId), { ...p, owner: uid }); PROMO_NOW.set(String(adId), { ...p, owner: uid }); FEATURED_MEMO.p = null;
+        return { ok: true, promo: p, left: r1(m.coins - price), price };
+    });
+}
+async function handlePromoBuy(req, res) {
+    if (promoLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    const id = String(req.params?.id || ''), b = req.body && typeof req.body === 'object' ? req.body : {};
+    const tier = String(b.tier || ''), days = Math.floor(Number(b.days) || 0);
+    if (!/^\d{1,18}$/.test(id)) return res.status(400).json({ ok: false, error: 'bad_id' });
+    if (!PROMO[tier] || !PROMO[tier][days]) return res.status(400).json({ ok: false, error: 'bad_tier' });
+    try {
+        const ad = await ownAd(user, id);
+        if (!ad) return res.status(404).json({ ok: false, error: 'not_found' });
+        const r = await promoBuy(user.id, id, tier, days);
+        if (r.higher) return res.status(409).json({ ok: false, error: 'higher_active', promo: r.higher });
+        if (r.no) return res.status(402).json({ ok: false, error: 'no_coins', price: r.price, coins: r.coins });
+        // объявление видно AD_DAYS дней — если срок кончится раньше рекламы, «поднимаем» его (иначе оплаченное пропадёт из поиска)
+        const made = Date.parse(ad.created_at || '');
+        if (Number.isFinite(made) && made + AD_DAYS * 864e5 < Date.parse(r.promo.u)) {
+            try { await sb(`ads?id=eq.${id}&owner=eq.${encodeURIComponent(user.id)}`, { method: 'PATCH', body: { created_at: new Date().toISOString() }, prefer: 'return=minimal' }); } catch (e) {}
+        }
+        return res.json({ ok: true, promo: r.promo, coins: r.left, price: r.price });
+    } catch (err) {
+        console.warn(`[promo Сбой]: ${err.message}`);
+        return res.status(503).json({ ok: false, error: 'store_failed' });
+    }
+}
+// Монеты подробно: баланс, откуда, сколько потрачено, история, цены рекламы и пакеты монет.
+async function handleCoinsLog(req, res) {
+    const user = await getUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'login_required' });
+    try {
+        const u = await authAdmin(user.id), md = u.app_metadata || {};
+        const log = (Array.isArray(md.iz_clog) ? md.iz_clog : []).filter(x => x && typeof x === 'object' && Number.isFinite(Number(x.n))).slice(-60).reverse()
+            .map(x => ({ t: String(x.t || ''), n: r1(Number(x.n)), k: String(x.k || ''), ...(x.d ? { d: String(x.d).slice(0, 60) } : {}) }));
+        return res.json({ ok: true, coins: coinMeta(u).coins, ...coinSplit(u), bought: r1(Number(md.iz_bought) || 0), spent: r1(Number(md.iz_spent) || 0),
+            log, prices: PROMO, packs: COIN_PACKS, buyOn: false, promo: promoClean(md.iz_promo) });
+    } catch (err) { return res.status(503).json({ ok: false, error: 'store_failed' }); }
+}
+// Полоса «Эълонҳои махсус» на главной: только действующие ULTRA → VIP → TOP (внутри — кто купил позже, тот левее).
+const FEATURED_MEMO = { at: 0, p: null };
+async function featuredList() {
+    if (FEATURED_MEMO.p && Date.now() - FEATURED_MEMO.at < 60e3) return FEATURED_MEMO.p;
+    const p = (async () => {
+        const act = [...PROMO_NOW].filter(([, x]) => promoActive(x))
+            .sort((a, b) => (PROMO_RANK[b[1].t] - PROMO_RANK[a[1].t]) || (Date.parse(b[1].at || 0) - Date.parse(a[1].at || 0))).slice(0, 20);
+        if (!act.length) return [];
+        const rows = await sb(`ads?select=${await adFields()},status,owner&id=in.(${act.map(x => x[0]).join(',')})&status=eq.active`);
+        const by = new Map((rows || []).map(r => [String(r.id), r]));
+        return act.map(([id, x]) => {
+            const a = by.get(id);
+            if (!a || String(a.owner) !== String(x.owner) || itemForbidden(a, 'ads')) return null;
+            return { id: Number(a.id), title: a.title, price: a.price || null, currency: a.currency || '', location: a.location || '', created_at: a.created_at,
+                image: typeof a.image_url === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(a.image_url) ? a.image_url : '', tier: x.t, contact: a.contact || '', key: sellerKey(a.owner) };
+        }).filter(Boolean);
+    })();
+    FEATURED_MEMO.at = Date.now(); FEATURED_MEMO.p = p;
+    p.catch(() => { if (FEATURED_MEMO.p === p) FEATURED_MEMO.p = null; });
+    return p;
+}
+async function handleFeatured(req, res) {
+    if (!adsOn()) return res.json({ ok: true, items: [] });
+    try { res.set('Cache-Control', 'public, max-age=60'); return res.json({ ok: true, items: await featuredList() }); }
+    catch (err) { return res.json({ ok: true, items: [] }); }
+}
+
 // решение головоломки дня: { ok, key, prize } или null
 function checkSolution(b, date) {
     const game = b && b.game, fill = b && b.fill && typeof b.fill === 'object' ? b.fill : null;
@@ -8391,6 +8557,7 @@ app.get('/api/ref', handleRefGet);
 
 app.post('/api/coins/claim', handleCoinsClaim);
 app.get('/api/coins', handleCoinsGet);
+app.get('/api/coins/log', handleCoinsLog);
 
 // ---------------------------------------------------------------------------
 // Статистика продавца (03.12.2026): сколько раз открыли его объявления iZamoN («Дидаҳо») и сколько раз нажали
@@ -8424,7 +8591,7 @@ async function handleAdSeen(req, res) {
         if (req.headers.authorization) { const u = await getUser(req).catch(() => null); if (u && u.id === owner) return res.json({ ok: true, own: true }); }
         if (STATS_SEEN.size > 50000) { for (const [kk, t] of STATS_SEEN) if (now - t > 6 * 3600e3) STATS_SEEN.delete(kk); if (STATS_SEEN.size > 50000) STATS_SEEN.clear(); }
         STATS_SEEN.set(key, now);
-        const p = STATS_PEND.get(owner) || { v: 0, c: 0 }; p[k]++; STATS_PEND.set(owner, p);
+        const p = STATS_PEND.get(owner) || { v: 0, c: 0 }; p[k]++; p.a = p.a || {}; (p.a[id] = p.a[id] || [0, 0])[k === 'v' ? 0 : 1]++; STATS_PEND.set(owner, p);
         return res.json({ ok: true });
     } catch (err) { console.warn(`[stats]: ${err.message}`); return res.json({ ok: false }); }
 }
@@ -8434,10 +8601,18 @@ async function statsFlush() {
         try {
             await withCoinLock(uid, async () => {
                 const u = await authAdmin(uid), md = (u && u.app_metadata) || {}, s = md.iz_stats && typeof md.iz_stats === 'object' ? md.iz_stats : {};
-                const next = { v: (Number(s.v) || 0) + p.v, c: (Number(s.c) || 0) + p.c, since: s.since || todayTJ().iso };
+                // по каждому объявлению отдельно (04.12.2026): a { id: [просмотры, контакты] }, не больше 200 объявлений
+                const a = s.a && typeof s.a === 'object' ? { ...s.a } : {};
+                for (const [id, vc] of Object.entries(p.a || {})) { const o = Array.isArray(a[id]) ? a[id] : [0, 0]; a[id] = [(Number(o[0]) || 0) + vc[0], (Number(o[1]) || 0) + vc[1]]; }
+                const ids = Object.keys(a); if (ids.length > 200) ids.sort((x, y) => Number(x) - Number(y)).slice(0, ids.length - 200).forEach(id => delete a[id]);
+                const next = { v: (Number(s.v) || 0) + p.v, c: (Number(s.c) || 0) + p.c, since: s.since || todayTJ().iso, a };
                 await authAdmin(uid, 'PUT', { app_metadata: { ...md, iz_stats: next } });
             });
-        } catch (err) { const q = STATS_PEND.get(uid) || { v: 0, c: 0 }; q.v += p.v; q.c += p.c; STATS_PEND.set(uid, q); console.warn(`[stats flush]: ${err.message}`); }
+        } catch (err) {
+            const q = STATS_PEND.get(uid) || { v: 0, c: 0 }; q.v += p.v; q.c += p.c;
+            q.a = q.a || {}; for (const [id, vc] of Object.entries(p.a || {})) { const o = q.a[id] || [0, 0]; q.a[id] = [o[0] + vc[0], o[1] + vc[1]]; }
+            STATS_PEND.set(uid, q); console.warn(`[stats flush]: ${err.message}`);
+        }
     }
 }
 if (process.env.NODE_ENV !== 'test') setInterval(() => { statsFlush().catch(() => {}); }, 60000).unref();
@@ -10420,6 +10595,8 @@ app.get('/api/ads/mine', handleAdsMine);
 app.post('/api/elon', handleAdsCreate);
 app.get('/api/elon', handleAdsSearch);
 app.get('/api/elon/mine', handleAdsMine);
+app.post('/api/elon/:id/promo', handlePromoBuy);
+app.get('/api/elon/featured', handleFeatured);
 app.delete('/api/elon/:id', handleAdsDelete);
 app.post('/api/elon/:id/bump', handleAdBump);
 app.post('/api/elon/:id/edit', handleAdEdit);
@@ -10881,6 +11058,11 @@ async function handleDiag(req, res) {
         const lang = ['tg', 'ru', 'uz'].includes(req.query.lang) ? req.query.lang : 'tg';
         const r = await getNews(lang, req.query.topic === 'world' ? 'world' : 'tj', true);
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), lang, n: r.items.length, imgs: r.items.filter(x => x.image).length, report: r.report, cats: req.query.cats ? r.items.slice(0, 30).map(x => `${x.source} [${(x.cats || []).join('|')}] ${x.title.slice(0, 60)}`) : undefined, top: r.items.slice(0, 4).map(x => `${x.source}: ${x.title.slice(0, 70)}`) });
+    }
+    // реклама ULTRA/VIP/TOP: что сейчас в общем списке (без владельцев)
+    if (req.query?.promo === '1') {
+        if (req.query.refresh === '1') await promoRefresh();
+        return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), n: PROMO_NOW.size, items: [...PROMO_NOW].map(([id, p]) => ({ id, t: p.t, u: p.u, on: promoActive(p) })).slice(0, 50), prices: PROMO });
     }
     // корзина для фото объявлений: есть ли / создалась ли (без загрузки файлов)
     if (req.query?.bucket === '1') {
