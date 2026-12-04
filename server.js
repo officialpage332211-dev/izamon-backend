@@ -9866,8 +9866,13 @@ async function watchCheck(row) {
     const since = row.checked_at ? (Date.now() - Date.parse(row.checked_at)) / 60000 : 0;
     const newish = it => !Number.isFinite(it.age) || (it.age <= since + 90 && it.age <= 48 * 60);
     const series = new Set();
+    // 04.12.2026 (жалоба владельца: под «Диван» приходили пылесосы и «советские деньги»): поиск по словам человека —
+    // только объявления, в названии которых есть хотя бы одно из этих слов (начало слова, без окончаний)
+    const words = /\[MODULE:/i.test(String(row.prompt || '')) ? [] : String(row.prompt || '').toLowerCase().split(/[^\p{L}\d]+/u).filter(w => w.length >= 4).map(w => w.slice(0, Math.max(4, w.length - 2)));
+    // слово — среди первых трёх слов названия: «Диван-кровать» да, «Пылесос для матраса и дивана» — нет
+    const relevant = it => !words.length || words.some(w => String(it.title || '').toLowerCase().split(/[^\p{L}\d]+/u).filter(Boolean).slice(0, 3).some(t => t.startsWith(w)));
     const fresh = row.checked_at ? items.filter(it => {
-        if (!it.url || keys(it).some(k => seen.has(k)) || !newish(it)) return false;
+        if (!it.url || keys(it).some(k => seen.has(k)) || !newish(it) || !relevant(it)) return false;
         const sr = /\d{3,}/.test(String(it.title || '')) ? watchSeries(it) : ''; if (sr && series.has(sr)) return false; if (sr) series.add(sr);
         return true;
     }) : [];
@@ -11239,6 +11244,17 @@ async function handleDiag(req, res) {
         const lang = ['tg', 'ru', 'uz'].includes(req.query.lang) ? req.query.lang : 'tg';
         const r = await getNews(lang, req.query.topic === 'world' ? 'world' : 'tj', true);
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), lang, n: r.items.length, imgs: r.items.filter(x => x.image).length, report: r.report, cats: req.query.cats ? r.items.slice(0, 30).map(x => `${x.source} [${(x.cats || []).join('|')}] ${x.title.slice(0, 60)}`) : undefined, top: r.items.slice(0, 4).map(x => `${x.source}: ${x.title.slice(0, 70)}`) });
+    }
+    // ownerwatchoff=1: выключить сохранённые поиски владельца (его просьба 04.12.2026) — по его чатам в Telegram
+    if (req.query?.ownerwatchoff === '1') {
+        const chats = [];
+        try { for (const id of await adminIds()) { const r = await sb(`seller_tg?select=chat_id&user_id=eq.${encodeURIComponent(id)}&limit=1`); if (r && r[0] && r[0].chat_id) chats.push(r[0].chat_id); } } catch (e) {}
+        let off = [];
+        for (const c of chats) {
+            const rows = await sb(`watches?select=id,prompt&chat_id=eq.${c}&active=eq.true`).catch(() => []);
+            if (rows && rows.length) { await sb(`watches?chat_id=eq.${c}&active=eq.true`, { method: 'PATCH', body: { active: false }, prefer: 'return=minimal' }); off = off.concat(rows.map(r => r.id)); }
+        }
+        return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), chats: chats.length, turnedOff: off });
     }
     // Telegram владельца: подключён ли (ownertg=1) и пробное сообщение (ownerping=1) — для проверки предупреждений
     if (req.query?.ownertg === '1' || req.query?.ownerping === '1') {
