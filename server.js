@@ -5380,21 +5380,21 @@ async function osmFetch(key) {
 }
 
 // Последний удачный список: зеркала карты бывают недоступны — тогда показываем прежний (в памяти, а после перезапуска
-// сервера — из хранилища Supabase, файл ad-photos/_osm/<ключ>.json; там только открытые данные карты).
+// сервера — из хранилища Supabase, файл iz-diag/_osm/<ключ>.json (09.12.2026: было ad-photos — туда пускают только фото, копии не сохранялись); там только открытые данные карты).
 const OSM_GOOD = new Map(), OSM_SAVED = new Map();
 function osmSave(key, els) {
     if (!adsOn() || Date.now() - (OSM_SAVED.get(key) || 0) < 6 * 60 * MIN) return;
     OSM_SAVED.set(key, Date.now());
     (async () => {
-        await ensurePhotoBucket();
-        const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${PHOTO_BUCKET}/_osm/${key}.json`, { method: 'POST', headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json', 'x-upsert': 'true' }, body: JSON.stringify(els) }), 15000);
+        await ensureDiagBucket();
+        const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${DIAG_BUCKET}/_osm/${key}.json`, { method: 'POST', headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json', 'x-upsert': 'true' }, body: JSON.stringify(els) }), 15000);
         if (!r.ok) throw new Error(`save ${r.status}`);
     })().catch(err => { OSM_SAVED.delete(key); console.warn(`[osm save ${key}]: ${scrub(err && err.message || err)}`); });
 }
 async function osmLoad(key) {
     if (!adsOn()) return null;
     try {
-        const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${PHOTO_BUCKET}/_osm/${key}.json`, { headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}` } }), 8000);
+        const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${DIAG_BUCKET}/_osm/${key}.json`, { headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}` } }), 8000);
         if (!r.ok) return null;
         const els = await r.json();
         return Array.isArray(els) && els.length ? els : null;
@@ -7603,9 +7603,9 @@ async function handleOpinion(req, res) {
     let saved = false;
     if (adsOn()) {
         try {
-            await ensurePhotoBucket();
+            await ensureDiagBucket(); // ad-photos принимает только фото — отзывы не сохранялись (09.12.2026)
             const name = `_fb/${rec.at.replace(/[:.]/g, '-')}-${crypto.randomBytes(3).toString('hex')}.json`;
-            const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${PHOTO_BUCKET}/${name}`, { method: 'POST', headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }), 10000);
+            const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${DIAG_BUCKET}/${name}`, { method: 'POST', headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }), 10000);
             saved = r.ok;
         } catch (err) { console.warn(`[opinion save]: ${scrub(err && err.message || err)}`); }
     }
@@ -11571,7 +11571,7 @@ async function handleDiag(req, res) {
     if (req.query?.osmstat === '1') {
         const out = {};
         for (const k of Object.keys(OSM_SETS)) {
-            try { const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${PHOTO_BUCKET}/_osm/${k}.json`, { headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}` } }), 8000); const t = await r.text(); out[k] = [r.status, t.length, r.ok ? '' : t.slice(0, 80), OSM_GOOD.has(k) ? 'mem' : '', OSM_SAVED.get(k) || 0]; }
+            try { const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${DIAG_BUCKET}/_osm/${k}.json`, { headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}` } }), 8000); const t = await r.text(); out[k] = [r.status, t.length, r.ok ? '' : t.slice(0, 80), OSM_GOOD.has(k) ? 'mem' : '', OSM_SAVED.get(k) || 0]; }
             catch (e) { out[k] = ['err', String(e.message).slice(0, 60)]; }
         }
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), out });
