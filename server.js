@@ -1558,7 +1558,8 @@ const ITEM_RIBA = jobRe([`ломбард${CYR}`, `микрофинанс${CYR}`,
 const ITEM_WOMEN = jobRe([
     `плать${CYR}`, `платьиц${CYR}`, `сарафан${CYR}`, `юбк${CYR}`, `блузк${CYR}`, `блузон${CYR}`, `лифчик${CYR}`, `бюстгальтер${CYR}`, `нижн${CYR}\\s+бель${CYR}`, `колготк${CYR}`, `чулк${CYR}`, `купальник${CYR}`, `пеньюар${CYR}`, `корсет${CYR}`,
     `женск${CYR}\\s+(?:одежд|обув|туфл|сапог|сумк|кофт|костюм|куртк|пальто|брюк|джинс|кроссов|босонож|халат)${CYR}`, `(?:туфли|сапоги|босоножки|сумк[аи])\\s+женск${CYR}`, `для\\s+(?:женщин|девушек)`,
-    `бижутер${CYR}`, `ювелир${CYR}`, `серьг${CYR}`, `серёжк${CYR}`, `сережк${CYR}`, `колье`, `ожерель${CYR}`, `кулон${CYR}`, `подвеск${CYR}\\s+(?:золот|серебр)`, `браслет${CYR}(?!\\s+(?:для|на)\\s+час)`,
+    `бижутер${CYR}`, `ювелир${CYR}`, `брош(?:ь|и|ка|ки|ек)(?![а-яё])`, `диадем${CYR}`, `шуб(?:а|ы|у|ка|ки)(?![а-яё])`, // 09.12.2026: «винтажные броши», «шуба натуральный мех» в «Либос»
+     `серьг${CYR}`, `серёжк${CYR}`, `сережк${CYR}`, `колье`, `ожерель${CYR}`, `кулон${CYR}`, `подвеск${CYR}\\s+(?:золот|серебр)`, `браслет${CYR}(?!\\s+(?:для|на)\\s+час)`,
     `(?:золот|серебр)${CYR}\\s+(?:кольц|цепоч|серьг|браслет|кулон|комплект)${CYR}`, `обручальн${CYR}`,
     `косметик${CYR}`, `макияж${CYR}`, `эпилятор${CYR}`, `эпиляци${CYR}`, `депилятор${CYR}`, `помад${CYR}`, `тушь\\s+для\\s+ресниц`, `тональн${CYR}\\s+крем`, `пудр[аы]`, `румян${CYR}`, `тени\\s+для\\s+век`, `лак${CYR}\\s+для\\s+ногт${CYR}`, `духи`, `духов(?![а-яё])`, `парфюм${CYR}`, `туалетн${CYR}\\s+вод${CYR}`,
     `либос${CYR}\\s+(?:и\\s+)?занона`, `куртаи\\s+занона`, `пойафзол${CYR}\\s+занона`, `зевар${CYR}`, `гӯшвор${CYR}`, `гушвор${CYR}`, `ангуштарин${CYR}`, `пардоз${CYR}`, `(?<![а-яё])атр(?:ҳо|и)?(?![а-яёӣӯқғҳҷ])`,
@@ -11499,6 +11500,15 @@ async function handleDiag(req, res) {
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), admins: ids.length, linked, sent, moneyAlertAt: OWNER_ALERTS.get('openai-money') ? new Date(OWNER_ALERTS.get('openai-money')).toISOString() : null });
     }
     // запасной источник мест: /diag?osm=pharmacy&lang=tg — что даёт карта OpenStreetMap
+    // osmstat=1: есть ли сохранённые копии карты в хранилище (код ответа и размер) — 09.12.2026
+    if (req.query?.osmstat === '1') {
+        const out = {};
+        for (const k of Object.keys(OSM_SETS)) {
+            try { const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${PHOTO_BUCKET}/_osm/${k}.json`, { headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}` } }), 8000); const t = await r.text(); out[k] = [r.status, t.length, r.ok ? '' : t.slice(0, 80), OSM_GOOD.has(k) ? 'mem' : '', OSM_SAVED.get(k) || 0]; }
+            catch (e) { out[k] = ['err', String(e.message).slice(0, 60)]; }
+        }
+        return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), out });
+    }
     if (req.query?.osm) {
         const dbg = {}, key = String(req.query.osm), lg = ['tg', 'ru', 'uz'].includes(req.query.lang) ? req.query.lang : 'tg';
         if (req.query.fresh === '1') OSM_CACHE.delete(key);
