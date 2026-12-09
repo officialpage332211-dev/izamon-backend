@@ -7618,6 +7618,68 @@ async function handleOpinion(req, res) {
 app.post('/api/opinion', handleOpinion);
 
 // ---------------------------------------------------------------------------
+// Вход через Telegram (09.12.2026, заметка владельца «вход через тг прямо в чат бот»): сайт открыт внутри Telegram
+// (кнопка «iZamoN» у @iZamoN_ai_bot) — человек входит сам, без почты и пароля.
+// Telegram подписывает данные окна (initData) ключом бота: проверяем подпись токеном @iZamoN_ai_bot (TG_WATCH_BOT_TOKEN),
+// свежесть (сутки) и id. Аккаунт: если этот Telegram уже привязан к аккаунту на сайте (seller_tg) — входим в него;
+// иначе — свой аккаунт с внутренним адресом tg<id>@izamon.vercel.app (адрес нашего домена без почты — писем туда никто не шлёт). Сессию выдаёт Supabase:
+// одноразовый токен magic link (token_hash) — сайт меняет его на вход через supabase.auth.verifyOtp.
+// ---------------------------------------------------------------------------
+const tgAuthLimited = makeLimiter(10);
+function tgInitCheck(initData, token, maxAgeSec = 86400) {
+    if (!initData || !token || String(initData).length > 4096) return null;
+    let p;
+    try { p = new URLSearchParams(String(initData)); } catch (e) { return null; }
+    const hash = p.get('hash');
+    if (!/^[a-f0-9]{64}$/.test(hash || '')) return null;
+    const pairs = [];
+    for (const [k, v] of p) if (k !== 'hash') pairs.push(`${k}=${v}`);
+    pairs.sort();
+    const secret = crypto.createHmac('sha256', 'WebAppData').update(token).digest();
+    const calc = crypto.createHmac('sha256', secret).update(pairs.join('\n')).digest('hex');
+    if (!crypto.timingSafeEqual(Buffer.from(calc, 'hex'), Buffer.from(hash, 'hex'))) return null;
+    const at = Number(p.get('auth_date'));
+    if (!(at > 0) || Date.now() / 1000 - at > maxAgeSec) return null;
+    let u = null;
+    try { u = JSON.parse(p.get('user') || 'null'); } catch (e) { return null; }
+    if (!u || !Number.isSafeInteger(Number(u.id)) || Number(u.id) <= 0) return null;
+    return { id: Number(u.id), name: [u.first_name, u.last_name].filter(Boolean).join(' ').slice(0, 60), username: String(u.username || '').slice(0, 40), lang: String(u.language_code || '').slice(0, 5) };
+}
+async function sbAuthAdmin(path, method = 'GET', body) {
+    const r = await withTimeout(fetch(`${SB_URL()}/auth/v1/admin/${path}`, { method, headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }), 10000);
+    let d = null; try { d = await r.json(); } catch (e) {}
+    return { ok: r.ok, status: r.status, d };
+}
+async function handleTgAuth(req, res) {
+    if (tgAuthLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
+    if (!adsOn()) return res.status(503).json({ ok: false, error: 'off' });
+    const init = req.body && req.body.initData;
+    const tg = [watchToken(), String(process.env.TELEGRAM_BOT_TOKEN || '').trim(), tgToken()].filter(Boolean).reduce((ok, t) => ok || tgInitCheck(init, t), null);
+    if (!tg) return res.status(401).json({ ok: false, error: 'bad_init' });
+    try {
+        // уже привязанный к сайту Telegram — тот же аккаунт
+        let email = '';
+        try {
+            const rows = await sb(`seller_tg?select=user_id&chat_id=eq.${tg.id}&limit=1`);
+            if (rows && rows[0] && rows[0].user_id) { const u = await authAdmin(rows[0].user_id); if (u && u.email) email = u.email; }
+        } catch (e) { /* таблицы может не быть */ }
+        if (!email) {
+            email = `tg${tg.id}@izamon.vercel.app`;
+            const c = await sbAuthAdmin('users', 'POST', { email, email_confirm: true, user_metadata: { tg_id: tg.id, name: tg.name, tg_username: tg.username, via: 'telegram' } });
+            if (!c.ok && c.status !== 422 && !/already|exists|registered/i.test(JSON.stringify(c.d || ''))) throw new Error(`create ${c.status}`);
+        }
+        const g = await sbAuthAdmin('generate_link', 'POST', { type: 'magiclink', email });
+        const th = g.d && (g.d.hashed_token || (g.d.properties && g.d.properties.hashed_token));
+        if (!g.ok || !th) throw new Error(`link ${g.status}`);
+        return res.json({ ok: true, token_hash: th, type: 'magiclink', name: tg.name });
+    } catch (err) {
+        console.warn(`[tg auth]: ${scrub(err && err.message || err)}`);
+        return res.status(503).json({ ok: false, error: 'auth_failed' });
+    }
+}
+app.post('/api/tg/auth', handleTgAuth);
+
+// ---------------------------------------------------------------------------
 // Голос: мягкая озвучка с интонацией (OpenAI TTS). Нет ключа или сбой — сайт сам
 // переключится на голос браузера.
 // ---------------------------------------------------------------------------
@@ -11500,6 +11562,11 @@ async function handleDiag(req, res) {
         return res.json({ version: String(process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7), admins: ids.length, linked, sent, moneyAlertAt: OWNER_ALERTS.get('openai-money') ? new Date(OWNER_ALERTS.get('openai-money')).toISOString() : null });
     }
     // запасной источник мест: /diag?osm=pharmacy&lang=tg — что даёт карта OpenStreetMap
+    // tgbots=1: номера ботов (открытая часть токена до «:»), которыми сервер проверяет вход через Telegram — 09.12.2026
+    if (req.query?.tgbots === '1') {
+        const id = t => (String(t || '').match(/^(\d{5,})\:/) || [])[1] || null;
+        return res.json({ watch: id(watchToken()), telegram: id(process.env.TELEGRAM_BOT_TOKEN), channel: id(tgToken()) });
+    }
     // osmstat=1: есть ли сохранённые копии карты в хранилище (код ответа и размер) — 09.12.2026
     if (req.query?.osmstat === '1') {
         const out = {};
