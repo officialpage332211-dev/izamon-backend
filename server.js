@@ -5364,7 +5364,7 @@ async function osmFetch(key) {
     const boxes = OSM_CITIES.map(c => `(${(c[3] - 0.22).toFixed(3)},${(c[4] - 0.28).toFixed(3)},${(c[3] + 0.22).toFixed(3)},${(c[4] + 0.28).toFixed(3)})`);
     const q = `[out:json][timeout:25];(${sets.map(s => boxes.map(b => `nwr${s}["name"]${b};`).join('')).join('')});out center tags 500;`;
     // зеркала карты — одновременно: какое первым ответит, то и берём (одно бывает недоступно или медленное)
-    const one = async u => {
+    const one = async (u, q) => {
         let r;
         try { r = await withTimeout(fetch(u + '?data=' + encodeURIComponent(q), { headers: { 'User-Agent': 'iZamoN/1.0 (+https://izamon.vercel.app)', Accept: 'application/json' } }), 30000); }
         catch (err) { throw new Error(`${hostOf(u)}: ${err && err.cause && (err.cause.code || err.cause.message) || err && err.message || err}`); }
@@ -5375,8 +5375,24 @@ async function osmFetch(key) {
         if (!Array.isArray(d && d.elements)) throw new Error(`${hostOf(u)}: no elements`);
         return d.elements;
     };
-    try { return await Promise.any(OSM_URLS.map(one)); }
-    catch (err) { throw new Error((err && err.errors || [err]).map(e => String(e && e.message || e).slice(0, 80)).join(' | ')); }
+    const why = err => (err && err.errors || [err]).map(e => String(e && e.message || e).slice(0, 80)).join(' | ');
+    try { return await Promise.any(OSM_URLS.map(u => one(u, q))); }
+    catch (err) {
+        // 09.12.2026: большой запрос (аптеки, еда, клиники) зеркала не тянут (504, ошибки) — тогда по одному городу:
+        // маленькие запросы проходят; что собрали — то и показываем (и сохраняем копию)
+        const all = [], seen = new Set();
+        let ok = 0;
+        for (const b of boxes) {
+            const q1 = `[out:json][timeout:20];(${sets.map(s => `nwr${s}["name"]${b};`).join('')});out center tags 200;`;
+            try {
+                const els = await Promise.any(OSM_URLS.map(u => one(u, q1)));
+                ok++;
+                for (const e of els) { const id = `${e.type}${e.id}`; if (!seen.has(id)) { seen.add(id); all.push(e); } }
+            } catch (e) { /* этот город — в другой раз */ }
+        }
+        if (ok && all.length) return all;
+        throw new Error(why(err));
+    }
 }
 
 // Последний удачный список: зеркала карты бывают недоступны — тогда показываем прежний (в памяти, а после перезапуска
