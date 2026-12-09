@@ -5398,12 +5398,24 @@ async function osmFetch(key) {
 // Последний удачный список: зеркала карты бывают недоступны — тогда показываем прежний (в памяти, а после перезапуска
 // сервера — из хранилища Supabase, файл iz-diag/_osm/<ключ>.json (09.12.2026: было ad-photos — туда пускают только фото, копии не сохранялись); там только открытые данные карты).
 const OSM_GOOD = new Map(), OSM_SAVED = new Map();
+// В копию — только то, что нужно карточке (хранилище iz-diag принимает файл до 64 КБ; еда и клиники целиком больше)
+const OSM_KEEP = ['name', 'name:tg', 'name:ru', 'name:uz', 'male', 'female', 'hairdresser', 'phone', 'contact:phone', 'contact:mobile', 'addr:street', 'addr:housenumber', 'addr:city', 'opening_hours', 'website', 'contact:website'];
+function osmSlim(els) {
+    return els.map(e => {
+        const t = {}, src = e.tags || {};
+        for (const k of OSM_KEEP) if (src[k]) t[k] = String(src[k]).slice(0, 140);
+        const lat = e.lat != null ? e.lat : e.center && e.center.lat, lon = e.lon != null ? e.lon : e.center && e.center.lon;
+        return { type: e.type, id: e.id, lat: Number(Number(lat).toFixed(5)), lon: Number(Number(lon).toFixed(5)), tags: t };
+    });
+}
 function osmSave(key, els) {
     if (!adsOn() || Date.now() - (OSM_SAVED.get(key) || 0) < 6 * 60 * MIN) return;
+    let list = osmSlim(els), body = JSON.stringify(list);
+    while (body.length > 63000 && list.length > 20) { list = list.slice(0, Math.floor(list.length * 0.85)); body = JSON.stringify(list); }
     OSM_SAVED.set(key, Date.now());
     (async () => {
         await ensureDiagBucket();
-        const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${DIAG_BUCKET}/_osm/${key}.json`, { method: 'POST', headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json', 'x-upsert': 'true' }, body: JSON.stringify(els) }), 15000);
+        const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${DIAG_BUCKET}/_osm/${key}.json`, { method: 'POST', headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json', 'x-upsert': 'true' }, body }), 15000);
         if (!r.ok) throw new Error(`save ${r.status}`);
     })().catch(err => { OSM_SAVED.delete(key); console.warn(`[osm save ${key}]: ${scrub(err && err.message || err)}`); });
 }
