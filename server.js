@@ -3071,6 +3071,24 @@ function ownCards(rows, lang) {
 }
 
 // Ссылки на поиск билетов — всегда под карточками билетов.
+// 09.12.2026: «Чипта» без ИИ — когда поиск цен не работает, даём главные направления из Душанбе: каждое открывает
+// страницу маршрута Aviasales с календарём живых цен (сами цены не выдумываем). Плюс сайт Somon Air.
+const TICKET_ROUTES = [
+    ['mow', { tg: 'Маскав', ru: 'Москва', uz: 'Moskva' }], ['led', { tg: 'Санкт-Петербург', ru: 'Санкт-Петербург', uz: 'Sankt-Peterburg' }],
+    ['svx', { tg: 'Екатеринбург', ru: 'Екатеринбург', uz: 'Yekaterinburg' }], ['ovb', { tg: 'Новосибирск', ru: 'Новосибирск', uz: 'Novosibirsk' }],
+    ['kzn', { tg: 'Қазон', ru: 'Казань', uz: 'Qozon' }], ['ist', { tg: 'Истанбул', ru: 'Стамбул', uz: 'Istanbul' }],
+    ['dxb', { tg: 'Дубай', ru: 'Дубай', uz: 'Dubay' }], ['ala', { tg: 'Алмаато', ru: 'Алматы', uz: 'Olmaota' }],
+    ['tas', { tg: 'Тошкент', ru: 'Ташкент', uz: 'Toshkent' }], ['urc', { tg: 'Урумчӣ', ru: 'Урумчи', uz: 'Urumchi' }]
+];
+const TICKET_HEAD = {
+    tg: '✈️ Самтҳои асосӣ аз Душанбе — нархҳои имрӯзаро дар тақвим бинед:', ru: '✈️ Главные направления из Душанбе — живые цены по датам в календаре:',
+    uz: "✈️ Dushanbedan asosiy yo'nalishlar — kunlar bo'yicha jonli narxlar taqvimda:"
+};
+function ticketRoutesAnswer(lang) {
+    const L = TICKET_HEAD[lang] ? lang : 'tg', from = { tg: 'Душанбе', ru: 'Душанбе', uz: 'Dushanbe' }[L];
+    const chips = TICKET_ROUTES.map(([code, name]) => `<a href="https://www.aviasales.ru/routes/dyu/${code}" target="_blank" rel="noopener noreferrer">✈️ ${from} → ${name[L]}</a>`).join('');
+    return `${TICKET_HEAD[L]}\n<div class="iz-lq">${chips}<a href="https://somonair.com/" target="_blank" rel="noopener noreferrer">🛫 somonair.com</a></div>`;
+}
 const TICKET_LINKS = '<div class="iz-lq"><a href="https://www.aviasales.ru/" target="_blank" rel="noopener noreferrer">✈️ aviasales.ru</a><a href="https://somonair.com/" target="_blank" rel="noopener noreferrer">✈️ somonair.com</a></div>';
 
 // ---------- Билеты: «Кушодан» ведёт на страницу именно этого маршрута ----------
@@ -6151,7 +6169,7 @@ async function compute({ mode, lang, factual, fullMessage, date, adsQuery, adsAl
             // Вопрос о понятии («Фотосинтез чист»): поиск не дал ответа на языке человека (переводчик недоступен) — объясняем без поиска,
             // как обычный разговор (с защитой от смеси языков), а не «данных нет»
             // билеты: поиск ничего не дал — хотя бы проверенные сайты билетов (aviasales.ru, somonair.com), а не пустой ответ
-            if (kind === 'tickets') return { body: { answer: `${NO_DATA[lang]}\n${TICKET_LINKS}`, provider: 'none', grounded: false, sources: [] }, ttl: errored ? 0 : 3 * MIN };
+            if (kind === 'tickets') return { body: { answer: ticketRoutesAnswer(lang), provider: 'none', grounded: false, sources: [] }, ttl: errored ? 0 : 3 * MIN };
             if (!(mode === 'general' && !kind)) return { body: { answer: NO_DATA[lang], provider: 'none', grounded: false, sources: [] }, ttl: errored ? 0 : 3 * MIN };
         }
 
