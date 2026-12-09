@@ -7701,6 +7701,9 @@ async function handleTgAuth(req, res) {
         const g = await sbAuthAdmin('generate_link', 'POST', { type: 'magiclink', email });
         const th = g.d && (g.d.hashed_token || (g.d.properties && g.d.properties.hashed_token));
         if (!g.ok || !th) throw new Error(`link ${g.status}`);
+        // для ежедневной сводки: какой аккаунт у этого Telegram (новые сообщения и заявки)
+        const uid = g.d && (g.d.id || (g.d.user && g.d.user.id));
+        if (uid) dgStore(`_tgu/${tg.id}.json`, { uid: String(uid) }).catch(() => {});
         return res.json({ ok: true, token_hash: th, type: 'magiclink', name: tg.name });
     } catch (err) {
         console.warn(`[tg auth]: ${scrub(err && err.message || err)}`);
@@ -10241,6 +10244,7 @@ async function watchTick(force) {
 async function handleWatchTick(req, res) {
     // Будильник снаружи (раз в 30 минут) держит сервер проснувшимся и запускает обход. Чаще раза в 10 минут обход не идёт.
     const r = await watchTick(false);
+    dgTick().catch(() => {}); // ежедневная сводка — тот же будильник
     res.json(r);
 }
 
@@ -10258,6 +10262,8 @@ async function handleWatchCmd(req, res) {
     // поиск, подключение заявок продавца, /stop — тем же ботом; «help» (не наша команда) — пусть бот ответит как обычно
     const r = await processTgUpdate({ message: { chat: { id: chat_id, type: 'private' }, from: { language_code: lang }, text } }, { token: watchBotToken(), fromUserBot: true });
     const handled = !!r && r !== 'help' && r !== 'ignored';
+    // /stop выключает и ежедневную сводку
+    if (/^\/stop/i.test(text)) { try { await dgLoad(); const sub = DG.get(chat_id); if (sub && sub.on) { sub.on = false; await dgSave(sub); } } catch (e) {} }
     return res.json({ ok: true, handled, result: r || null });
 }
 
@@ -10404,6 +10410,264 @@ async function handleTgSection(req, res) {
     }
 }
 app.post('/api/tg/section', handleTgSection);
+
+// ---------------------------------------------------------------------------
+// Хабарномаи ҳаррӯза — ежедневная сводка в @iZamoN_ai_bot (09.12.2026, согласовано с владельцем по фото).
+// По умолчанию выключена: человек сам включает её в боте (/daily или кнопка в меню), отмечает, что получать
+// (курс НБТ, новые объявления в выбранном разделе и городе, игры дня, новые сообщения и заявки) и час.
+// Одно сообщение в день, в выбранный час по Душанбе. Выключить — кнопкой «Хомӯш» или /stop.
+// Настройки — в закрытом хранилище iz-diag, файл _dg/<chat>.json (без новых таблиц).
+// Программа бота на Vercel пересылает сюда нажатия «dg:…» и команду /daily (подпись та же, что у команд поиска).
+// ---------------------------------------------------------------------------
+const DG = new Map();
+let dgReady = null;
+const DG_HOURS = [7, 8, 12, 20];
+const DG_CITY_IDS = ['dushanbe', 'khujand', 'bokhtar', 'kulob', 'istaravshan', 'panjakent', 'tursunzoda', 'vahdat', 'hisor', 'isfara', 'konibodom', 'buston', 'gafurov', 'khorog', 'nurek', 'yovon'];
+const DG_TX = {
+    tg: { title: '📬 Хабарномаи ҳаррӯза', intro: 'Ҳар рӯз як паём — танҳо он чизе, ки худатон интихоб мекунед. Ҳар вақт хомӯш кардан мумкин: /stop',
+          pick: 'Чӣ фиристем? (пахш кунед — ✅/⬜)', on: '🟢 Фаъол: ҳар рӯз соати', off: '⚪️ Ҳоло хомӯш аст.', rate: '💱 Қурби асъор (НБТ)', ads: '🆕 Эълонҳои нав', games: '🎮 Бозиҳои рӯз',
+          msg: '💬 Паём ва аризаҳои нав', sec: '📂 Бахш', city: '📍 Шаҳр', any: 'ҳама шаҳрҳо', noSec: 'интихоб кунед', hour: '⏰ Соат', enable: '✅ Фаъол кардан', disable: '🔕 Хомӯш кардан',
+          sample: '👁 Намуна ҳозир', back: '⬅️ Бозгашт', pickSec: 'Бахшро интихоб кунед:', pickCity: 'Шаҳрро интихоб кунед:', needSec: 'Барои эълонҳо аввал бахшро интихоб кунед 📂',
+          enabled: '✅ Фаъол шуд! Ҳар рӯз соати', disabled: '🔕 Хабарнома хомӯш шуд. Барои фаъол кардан: /daily',
+          morning: '☀️ Субҳ ба хайр! iZamoN', day: '☀️ iZamoN', rateH: '💱 Қурби НБТ', newAds: 'эълони нав', more: 'боз', noNew: 'эълони нав нест', gamesL: '🎮 Бозиҳои рӯз: Сканворд, Калима, Мантиқ, Нархро ёб — тангаҳо ҷамъ кунед!',
+          msgs: 'паёми нав', orders: 'аризаи нав', noMsg: '💬 Паём ва аризаи нав нест', login: '💬 Барои дидани паёмҳо: дар бот тугмаи сайтро пахш кунед — ворид мешавед.',
+          open: '🌐 Кушодан дар iZamoN', settings: '⚙️ Танзим', stop: '🔕 Хомӯш', play: '🎮 Бозӣ' },
+    ru: { title: '📬 Ежедневная сводка', intro: 'Одно сообщение в день — только то, что выберете сами. Отключить можно в любой момент: /stop',
+          pick: 'Что присылать? (нажмите — ✅/⬜)', on: '🟢 Включено: каждый день в', off: '⚪️ Сейчас выключено.', rate: '💱 Курс валют (НБТ)', ads: '🆕 Новые объявления', games: '🎮 Игры дня',
+          msg: '💬 Новые сообщения и заявки', sec: '📂 Раздел', city: '📍 Город', any: 'все города', noSec: 'выберите', hour: '⏰ Время', enable: '✅ Включить', disable: '🔕 Выключить',
+          sample: '👁 Пример сейчас', back: '⬅️ Назад', pickSec: 'Выберите раздел:', pickCity: 'Выберите город:', needSec: 'Для объявлений сначала выберите раздел 📂',
+          enabled: '✅ Включено! Каждый день в', disabled: '🔕 Сводка выключена. Включить снова: /daily',
+          morning: '☀️ Доброе утро! iZamoN', day: '☀️ iZamoN', rateH: '💱 Курс НБТ', newAds: 'новых объявлений', more: 'ещё', noNew: 'новых объявлений нет', gamesL: '🎮 Игры дня: Сканворд, Слово, Логика, Угадай цену — собирайте монеты!',
+          msgs: 'новых сообщений', orders: 'новых заявок', noMsg: '💬 Новых сообщений и заявок нет', login: '💬 Чтобы видеть сообщения, нажмите в боте кнопку сайта — вход произойдёт сам.',
+          open: '🌐 Открыть в iZamoN', settings: '⚙️ Настройки', stop: '🔕 Выключить', play: '🎮 Играть' },
+    uz: { title: '📬 Kundalik xabarnoma', intro: "Kuniga bitta xabar — faqat o'zingiz tanlagan narsalar. Istalgan vaqtda o'chirish mumkin: /stop",
+          pick: "Nima yuboraylik? (bosing — ✅/⬜)", on: '🟢 Yoqilgan: har kuni soat', off: "⚪️ Hozir o'chirilgan.", rate: '💱 Valyuta kursi (MBT)', ads: "🆕 Yangi e'lonlar", games: "🎮 Kun o'yinlari",
+          msg: '💬 Yangi xabar va arizalar', sec: "📂 Bo'lim", city: '📍 Shahar', any: 'barcha shaharlar', noSec: 'tanlang', hour: '⏰ Soat', enable: '✅ Yoqish', disable: "🔕 O'chirish",
+          sample: '👁 Namuna hozir', back: '⬅️ Orqaga', pickSec: "Bo'limni tanlang:", pickCity: 'Shaharni tanlang:', needSec: "E'lonlar uchun avval bo'limni tanlang 📂",
+          enabled: '✅ Yoqildi! Har kuni soat', disabled: "🔕 Xabarnoma o'chirildi. Qayta yoqish: /daily",
+          morning: '☀️ Xayrli tong! iZamoN', day: '☀️ iZamoN', rateH: '💱 MBT kursi', newAds: "yangi e'lon", more: 'yana', noNew: "yangi e'lon yo'q", gamesL: "🎮 Kun o'yinlari: Skanvord, So'z, Mantiq, Narxni top — tanga yig'ing!",
+          msgs: 'yangi xabar', orders: 'yangi ariza', noMsg: "💬 Yangi xabar va ariza yo'q", login: '💬 Xabarlarni ko\'rish uchun botdagi sayt tugmasini bosing — kirish o\'zi bo\'ladi.',
+          open: '🌐 iZamoN da ochish', settings: '⚙️ Sozlash', stop: "🔕 O'chirish", play: "🎮 O'ynash" }
+};
+const dgHourNow = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Dushanbe', hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
+const dgNew = (chat, lang) => ({ chat, lang: DG_TX[lang] ? lang : 'tg', on: false, rate: true, ads: true, games: false, msg: true, hour: 8, s: '', portal: '', item: '', city: 'dushanbe', seen: [], last: '' });
+async function dgStore(path, obj) {
+    await ensureDiagBucket();
+    const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${DIAG_BUCKET}/${path}`, { method: obj === null ? 'DELETE' : 'POST',
+        headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json', 'x-upsert': 'true' }, body: obj === null ? undefined : JSON.stringify(obj) }), 10000);
+    if (!r.ok && obj !== null) throw new Error(`dg save ${r.status}`);
+}
+async function dgRead(path) {
+    const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/${DIAG_BUCKET}/${path}`, { headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}` } }), 8000);
+    return r.ok ? r.json().catch(() => null) : null;
+}
+function dgLoad() {
+    if (dgReady) return dgReady;
+    dgReady = (async () => {
+        if (!adsOn()) return;
+        await ensureDiagBucket();
+        for (let offset = 0; offset < 5000; offset += 500) {
+            const r = await withTimeout(fetch(`${SB_URL()}/storage/v1/object/list/${DIAG_BUCKET}`, { method: 'POST', headers: { apikey: SB_KEY(), Authorization: `Bearer ${SB_KEY()}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ prefix: '_dg', limit: 500, offset }) }), 10000);
+            if (!r.ok) throw new Error(`dg list ${r.status}`);
+            const list = await r.json();
+            for (const f of list || []) {
+                const m = /^(-?\d{1,18})\.json$/.exec(f && f.name || '');
+                if (!m || DG.has(Number(m[1]))) continue;
+                const d = await dgRead(`_dg/${f.name}`).catch(() => null);
+                if (d && Number(d.chat) === Number(m[1])) DG.set(Number(m[1]), { ...dgNew(Number(m[1]), d.lang), ...d });
+            }
+            if (!list || list.length < 500) break;
+        }
+    })().catch(err => { dgReady = null; console.warn(`[digest load]: ${scrub(err && err.message || err)}`); });
+    return dgReady;
+}
+const dgSave = sub => dgStore(`_dg/${sub.chat}.json`, sub);
+// Разделы — тот же список, что на сайте и в боте (lib/sections.json сайта), раз в сутки
+let dgSecMemo = { at: 0, d: null };
+async function dgSections() {
+    if (dgSecMemo.d && Date.now() - dgSecMemo.at < 24 * 60 * MIN) return dgSecMemo.d;
+    try {
+        const r = await withTimeout(fetch(`${SITE_BASE}lib/sections.json`, { headers: { Accept: 'application/json' } }), 8000);
+        const d = r.ok ? await r.json() : null;
+        if (d && d.tg && Array.isArray(d.tg.portals)) dgSecMemo = { at: Date.now(), d };
+    } catch (e) {}
+    return dgSecMemo.d;
+}
+const dgCityName = (id, lang) => (TG_CITY_NAMES[id] || {})[lang] || '';
+function dgSettings(sub) {
+    const t = DG_TX[sub.lang] || DG_TX.tg, L = sub.lang, ck = b => b ? '✅' : '⬜';
+    const text = [`<b>${t.title}</b>`, t.intro, '', sub.on ? `${t.on} ${String(sub.hour).padStart(2, '0')}:00` : t.off, '', `<b>${t.pick}</b>`].join('\n');
+    const kb = [
+        [{ text: `${ck(sub.rate)} ${t.rate}`, callback_data: `dg:${L}:t:rate` }],
+        [{ text: `${ck(sub.ads)} ${t.ads}${sub.item ? ` — ${sub.item}` : ''}`.slice(0, 60), callback_data: `dg:${L}:t:ads` }]
+    ];
+    if (sub.ads) kb.push([{ text: `${t.sec}: ${sub.item || t.noSec}`.slice(0, 40), callback_data: `dg:${L}:p` }, { text: `${t.city}: ${dgCityName(sub.city, L) || t.any}`.slice(0, 40), callback_data: `dg:${L}:c` }]);
+    kb.push([{ text: `${ck(sub.games)} ${t.games}`, callback_data: `dg:${L}:t:games` }]);
+    kb.push([{ text: `${ck(sub.msg)} ${t.msg}`, callback_data: `dg:${L}:t:msg` }]);
+    kb.push(DG_HOURS.map(h => ({ text: `${h === sub.hour ? '✅ ' : ''}${String(h).padStart(2, '0')}:00`, callback_data: `dg:${L}:h:${h}` })));
+    kb.push([sub.on ? { text: t.disable, callback_data: `dg:${L}:off` } : { text: t.enable, callback_data: `dg:${L}:on` }]);
+    kb.push([{ text: t.sample, callback_data: `dg:${L}:x` }]);
+    return { text, reply_markup: { inline_keyboard: kb } };
+}
+// Аккаунт сайта для этого Telegram: привязка продавца (seller_tg) или вход через Telegram (_tgu/<id>.json)
+async function dgUser(chat) {
+    try { if (await tableReady('seller_tg')) { const rows = await sb(`seller_tg?select=user_id&chat_id=eq.${chat}&limit=1`); if (rows && rows[0] && rows[0].user_id) return rows[0].user_id; } } catch (e) {}
+    try { const d = await dgRead(`_tgu/${chat}.json`); if (d && d.uid) return String(d.uid); } catch (e) {}
+    return null;
+}
+async function dgBuild(sub, sample) {
+    const t = DG_TX[sub.lang] || DG_TX.tg, L = sub.lang, parts = [];
+    const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Dushanbe', day: '2-digit', month: '2-digit' }).format(new Date());
+    parts.push(`<b>${dgHourNow() < 12 ? t.morning : t.day} — ${date}</b>`);
+    const btns = [];
+    if (sub.rate) {
+        const r = await nbtRatesFor(todayTJ()).catch(() => null);
+        const f = n => n.toFixed(4).replace(/0{1,2}$/, '').replace('.', ',');
+        if (r && r.USD) parts.push(`<b>${t.rateH}</b>\n$ 1 — ${f(r.USD)}${r.EUR ? ` · € 1 — ${f(r.EUR)}` : ''}${r.RUB ? ` · ₽ 100 — ${f(r.RUB * 100)}` : ''}`);
+    }
+    if (sub.ads && sub.s && sub.item) {
+        let cards = [];
+        try {
+            let out = null;
+            const body = { prompt: `[Lang: ${L}] [MODULE: LOCAL_SERVICE_CARD] Выдай предложения по запросу "${sub.portal} - ${sub.item}".`, lang: L, ...(cityById(sub.city) ? { city: sub.city } : {}) };
+            await handleChat({ body, ip: `dg-${sub.chat}`, headers: {}, query: {} }, { status() { return this; }, json(b) { out = b; return this; } });
+            cards = tgCards(String(out && out.answer || ''));
+        } catch (e) {}
+        const key = c => crypto.createHash('sha1').update(String(c.url || c.title)).digest('hex').slice(0, 12);
+        const seen = new Set(sub.seen || []);
+        const fresh = cards.filter(c => !seen.has(key(c)));
+        const where = [sub.item, dgCityName(sub.city, L)].filter(Boolean).join(', ');
+        if (fresh.length) {
+            const lines = fresh.slice(0, 3).map(c => `• <a href="${tgEsc(c.url)}">${tgEsc(String(c.title).slice(0, 60))}</a>${c.price ? ` — ${tgEsc(c.price)}` : ''}`);
+            if (fresh.length > 3) lines.push(`• … ${t.more} ${fresh.length - 3}`);
+            parts.push(`<b>🆕 ${tgEsc(where)} — ${fresh.length} ${t.newAds}</b>\n${lines.join('\n')}`);
+        } else parts.push(`🆕 ${tgEsc(where)} — ${t.noNew}`);
+        if (!sample) sub.seen = [...cards.map(key), ...(sub.seen || [])].filter((x, i, a) => a.indexOf(x) === i).slice(0, 300);
+        btns.push([{ text: t.open, url: `${SITE_BASE}?lang=${L}&s=${sub.s}` }]);
+    }
+    if (sub.games) { parts.push(t.gamesL); btns.push([{ text: t.play, url: `${SITE_BASE}?lang=${L}&g=scan` }]); }
+    if (sub.msg) {
+        const uid = await dgUser(sub.chat);
+        if (!uid) parts.push(t.login);
+        else {
+            let unread = 0, orders = 0;
+            try {
+                if (await msgOn()) {
+                    const id = encodeURIComponent(uid);
+                    const rows = await sb(`chat_threads?select=buyer_id,seller_id,seller_unread,buyer_unread&or=(buyer_id.eq.${id},seller_id.eq.${id})&limit=200`) || [];
+                    for (const r of rows) unread += (r.buyer_id === uid ? r.buyer_unread : r.seller_unread) || 0;
+                }
+            } catch (e) {}
+            try { if (await tableReady('orders')) orders = ((await sb(`orders?select=id&seller_id=eq.${encodeURIComponent(uid)}&status=eq.new&limit=100`)) || []).length; } catch (e) {}
+            parts.push(unread || orders ? `<b>💬 ${unread} ${t.msgs} · ${orders} ${t.orders}</b>` : t.noMsg);
+        }
+    }
+    if (!btns.length) btns.push([{ text: t.open, url: `${SITE_BASE}?lang=${L}` }]);
+    btns.push([{ text: t.settings, callback_data: `dg:${L}:o` }, { text: t.stop, callback_data: `dg:${L}:off` }]);
+    return { text: parts.join('\n\n').slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: { inline_keyboard: btns } };
+}
+async function dgSendTo(sub, sample) {
+    const msg = await dgBuild(sub, sample);
+    try { await tgCall('sendMessage', { chat_id: sub.chat, ...msg }, watchBotToken()); return true; }
+    catch (err) {
+        if (err && (err.code === 403 || /blocked|deactivated|not found/i.test(err.message || ''))) { sub.on = false; await dgSave(sub).catch(() => {}); }
+        throw err;
+    }
+}
+let dgBusy = false;
+async function dgTick() {
+    if (dgBusy || !watchOwnBot() || !adsOn()) return { ok: true, skipped: true };
+    dgBusy = true;
+    let sent = 0;
+    try {
+        await dgLoad();
+        const hour = dgHourNow(), day = todayTJ().iso;
+        for (const sub of DG.values()) {
+            if (!sub.on || sub.last === day || hour < sub.hour || hour > sub.hour + 3) continue;
+            sub.last = day;
+            try { await dgSendTo(sub, false); sent++; } catch (err) { console.warn(`[digest ${sub.chat}]: ${scrub(err && err.message || err)}`); }
+            await dgSave(sub).catch(() => {});
+            await new Promise(r => setTimeout(r, 1200));
+        }
+    } finally { dgBusy = false; }
+    return { ok: true, sent };
+}
+if (process.env.NODE_ENV !== 'test') { setTimeout(() => dgLoad(), 60000).unref(); setInterval(() => { dgTick().catch(() => {}); }, 5 * MIN).unref(); }
+
+async function handleDigest(req, res) {
+    const got = Buffer.from(String(req.headers['x-izamon-sign'] || ''));
+    const want = Buffer.from(watchOwnBot() ? watchCmdSecret() : '-');
+    if (!watchOwnBot() || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(403).json({ ok: false });
+    const chat = Number(req.body && req.body.chat_id), msgId = Number(req.body && req.body.msg_id) || 0;
+    const data = String(req.body && req.body.data || '').slice(0, 64);
+    const m = /^dg:(tg|ru|uz)(?::([a-z]{1,5})(?::([\w.-]{1,24}))?)?$/.exec(data);
+    if (!Number.isSafeInteger(chat) || chat <= 0 || !m) return res.status(400).json({ ok: false });
+    if (!adsOn()) return res.status(503).json({ ok: false, error: 'off' });
+    res.json({ ok: true });
+    const [, lang, act = 'o', arg = ''] = m;
+    try {
+        await dgLoad();
+        const sub = DG.get(chat) || dgNew(chat, lang);
+        sub.lang = lang;
+        DG.set(chat, sub);
+        const t = DG_TX[lang];
+        const send = (method, payload) => tgCall(method, { chat_id: chat, ...payload }, watchBotToken());
+        const show = async view => {
+            if (msgId && act !== 'o') { try { return await send('editMessageText', { message_id: msgId, parse_mode: 'HTML', ...view }); } catch (e) { if (/not modified/i.test(e && e.message || '')) return; } }
+            return send('sendMessage', { parse_mode: 'HTML', ...view });
+        };
+        if (act === 't' && ['rate', 'ads', 'games', 'msg'].includes(arg)) sub[arg] = !sub[arg];
+        else if (act === 'h' && DG_HOURS.includes(Number(arg))) sub.hour = Number(arg);
+        else if (act === 'c' && (DG_CITY_IDS.includes(arg) || arg === '-')) sub.city = arg === '-' ? '' : arg;
+        else if (act === 'c') {
+            const rows = [[{ text: `🌍 ${t.any}`, callback_data: `dg:${lang}:c:-` }]];
+            DG_CITY_IDS.forEach((id, k) => { const b = { text: dgCityName(id, lang) || id, callback_data: `dg:${lang}:c:${id}` }; if (k % 3 === 0) rows.push([b]); else rows[rows.length - 1].push(b); });
+            rows.push([{ text: t.back, callback_data: `dg:${lang}:b` }]);
+            return await show({ text: t.pickCity, reply_markup: { inline_keyboard: rows } });
+        } else if (act === 'p' || act === 's') {
+            const secs = await dgSections();
+            const P = secs && (secs[lang] || secs.tg).portals;
+            if (!P) throw new Error('sections');
+            const sm = /^(\d{1,2})\.(\d{1,2})$/.exec(arg), pm = /^\d{1,2}$/.test(arg) ? Number(arg) : -1;
+            if (act === 's' && sm && P[+sm[1]] && P[+sm[1]].items[+sm[2]]) {
+                sub.s = `${+sm[1]}.${+sm[2]}`; sub.portal = P[+sm[1]].name; sub.item = P[+sm[1]].items[+sm[2]]; sub.ads = true; sub.seen = [];
+            } else if (pm >= 0 && P[pm]) {
+                const rows = [];
+                P[pm].items.forEach((it, j) => { const b = { text: it.slice(0, 30), callback_data: `dg:${lang}:s:${pm}.${j}` }; if (j % 2 === 0) rows.push([b]); else rows[rows.length - 1].push(b); });
+                rows.push([{ text: t.back, callback_data: `dg:${lang}:p` }]);
+                return await show({ text: `${t.pickSec}\n<b>${tgEsc(P[pm].name.replace(/^\d+\.\s*/, ''))}</b>`, reply_markup: { inline_keyboard: rows } });
+            } else {
+                const rows = P.map((p, i) => [{ text: p.name.replace(/^\d+\.\s*/, '').slice(0, 40), callback_data: `dg:${lang}:p:${i}` }]);
+                rows.push([{ text: t.back, callback_data: `dg:${lang}:b` }]);
+                return await show({ text: t.pickSec, reply_markup: { inline_keyboard: rows } });
+            }
+        } else if (act === 'on') {
+            if (sub.ads && !sub.s) { await show(dgSettings(sub)); return await send('sendMessage', { text: t.needSec }); }
+            sub.on = true;
+            // сегодня уже позже выбранного часа — первое сообщение завтра; раньше — сегодня в этот час
+            sub.last = dgHourNow() >= sub.hour ? todayTJ().iso : '';
+            await dgSave(sub);
+            await show(dgSettings(sub));
+            return await send('sendMessage', { text: `${t.enabled} ${String(sub.hour).padStart(2, '0')}:00` });
+        } else if (act === 'off') {
+            sub.on = false;
+            await dgSave(sub);
+            if (msgId) { try { await send('editMessageReplyMarkup', { message_id: msgId, reply_markup: { inline_keyboard: [] } }); } catch (e) {} }
+            return await send('sendMessage', { text: t.disabled });
+        } else if (act === 'x') {
+            if (sub.ads && !sub.s) return await send('sendMessage', { text: t.needSec });
+            await send('sendChatAction', { action: 'typing' }).catch(() => {});
+            return await dgSendTo(sub, true);
+        }
+        if (DG.has(chat) && (sub.on || act !== 'o')) await dgSave(sub).catch(() => {});
+        await show(dgSettings(sub));
+    } catch (err) {
+        console.warn(`[digest cmd]: ${scrub(err && err.message || err)}`);
+        try { await tgCall('sendMessage', { chat_id: chat, text: (TG_SEC_TX[lang] || TG_SEC_TX.tg).err }, watchBotToken()); } catch (e) {}
+    }
+}
+app.post('/api/tg/digest', handleDigest);
 
 // ---------------------------------------------------------------------------
 // Разделы в WhatsApp: то же, что в Telegram, но сообщениями WhatsApp (Cloud API).
@@ -12206,5 +12470,5 @@ module.exports = {
     app, safeHandler, weatherToday, weatherLines, _resetWeather: () => { weatherMemo = { at: 0, data: null }; nowWeatherMemo.clear(); }, nowWeather, handleWeatherNow, CITY_COORDS, handleChat, handleImport, handleSpeak, handleAdBump, handleAdEdit, handleAccountDelete,
     detectMode, needsFacts, normalizePrompt, buildUserText, buildSystemPrompt, resolvePortal, routeRequest, mixedLanguage,
     isPrivateIp, assertPublicUrl, speechText, finalize, todayTJ, sourceLabel, uniqueSources, salvageItems, dropMixedLines, rewriteForUser, cleanItem,
-    unifyPrice, suspectFlags, modelKey, resetGeminiBreaker, geminiUp, askGemini, geminiPauseMs: () => Math.max(0, geminiDownUntil - Date.now()), cleanModelText, capLines, linkify, realSource, handleFeedback, handleAdReport, handleClientLog, CLIENT_LOG, handleDeleteRequest, handleAdminDeletionDone, purgeUserFiles, handleAdminReports, handleAdminReportAct, sellerKey, reporterKey, REPORT_HIDE, reportsReset: () => { reportsMem = null; reportsChain = Promise.resolve(); adminIdsAt = 0; }, handleDictList, handleDictAdd, handleDictDelete, handleStt, isAdmin, withDictionary, dictionaryHints, searchListings, mixFeeds, nuxtData, otherSitesQuery, confirmOnPage, webExtraCache, webExtraBusy, ticketLink, ticketRoute, ticketDate, airCode, withTicketLinks, somonContacts, somonNote, somonTitle, somonItem, polishTg, uzLatin, pageGallery, pageDescription, localizeItems, finishItems, cardHtml, parsePublished, dateLabel, pageDate, handleImg, proxyImageUrl, imgSig, parseSomonAdverts, somonListings, keywordSpec, keywordQuery, keywordStems, keywordHas, kwGroup, cityOf, cityById, priceRange, priceInTjs, watchSpec, watchCheck, watchTick, watchLabel, handleWatchCreate, processWatchCommand, handleWatchCmd, handleTgSection, tgSectionRun, tgCards, tgText, handleWaSection, waSectionRun, parseOlaCards, parsePaydoAds, BOARD_OFF, parseTgPreview, tgChannelInfo, tgMask, tgBoards, TG_CHANNELS, igItems, igBoards, igSigned, igUnifiedLink, handleIgMe, handleIgStart, handleIgCallback, handleIgDeauth, IG_TAGS, boardUrl, BOARD_CACHE, somonPoints, SOMON_CACHE, pageImages, galleryImages, isListingUrl, pageFacts, verifyContact, verifyPoints, verifyItems, imageSize, judgeImage, checkImage, resolvePhotos, listingsAnswer, searchRates, ratesAnswer, tipsAnswer, mmtLines, mmtFromData, fmtRange, isoDate, factLines, factTopics, dropStaleDates, courseSlots, livestockSlots, landSlots, harvestSlots, serviceSlots, fullText, serviceKinds, svcKw, serviceExp, serviceWarranty, spaceTipLines, verifySowing, translateTips, SHARIA_REPLY, SHARIA_TALK, compute, nbtXmlRates, parseNbtXml, fmtRate, routeRequest2: routeRequest, setDictRows: rows => { dictRowsNow = rows; }, cleanHistory, withHistory, shapeLines, dropHaramLines, mixedLanguage2: mixedLanguage, guessCategory, getUser, handleConfig, handleMe, handleSeller, handleAdsDelete, handleFavList, handleFavAdd, handleFavDelete, handleAdsCreate, handleOrderCreate, handleOrdersMine, handleOrderStatus, handleTgHook, handleTgLink, handleTgUnlink, processTgUpdate, setupTgHook, orderText, notifySeller, tableReady, adChannelText, postAdToChannel, diagChannel, tgOn, cutAtWord, handleAdsSearch, handleAdsMine, handleDiag, searchAds, formatOwnAds, cleanNewAd, askOpenAISearch, askGemini
+    unifyPrice, suspectFlags, modelKey, resetGeminiBreaker, geminiUp, askGemini, geminiPauseMs: () => Math.max(0, geminiDownUntil - Date.now()), cleanModelText, capLines, linkify, realSource, handleFeedback, handleAdReport, handleClientLog, CLIENT_LOG, handleDeleteRequest, handleAdminDeletionDone, purgeUserFiles, handleAdminReports, handleAdminReportAct, sellerKey, reporterKey, REPORT_HIDE, reportsReset: () => { reportsMem = null; reportsChain = Promise.resolve(); adminIdsAt = 0; }, handleDictList, handleDictAdd, handleDictDelete, handleStt, isAdmin, withDictionary, dictionaryHints, searchListings, mixFeeds, nuxtData, otherSitesQuery, confirmOnPage, webExtraCache, webExtraBusy, ticketLink, ticketRoute, ticketDate, airCode, withTicketLinks, somonContacts, somonNote, somonTitle, somonItem, polishTg, uzLatin, pageGallery, pageDescription, localizeItems, finishItems, cardHtml, parsePublished, dateLabel, pageDate, handleImg, proxyImageUrl, imgSig, parseSomonAdverts, somonListings, keywordSpec, keywordQuery, keywordStems, keywordHas, kwGroup, cityOf, cityById, priceRange, priceInTjs, watchSpec, watchCheck, watchTick, watchLabel, handleWatchCreate, processWatchCommand, handleWatchCmd, handleTgSection, tgSectionRun, dgSettings, dgBuild, dgNew, handleDigest, tgInitCheck, tgCards, tgText, handleWaSection, waSectionRun, parseOlaCards, parsePaydoAds, BOARD_OFF, parseTgPreview, tgChannelInfo, tgMask, tgBoards, TG_CHANNELS, igItems, igBoards, igSigned, igUnifiedLink, handleIgMe, handleIgStart, handleIgCallback, handleIgDeauth, IG_TAGS, boardUrl, BOARD_CACHE, somonPoints, SOMON_CACHE, pageImages, galleryImages, isListingUrl, pageFacts, verifyContact, verifyPoints, verifyItems, imageSize, judgeImage, checkImage, resolvePhotos, listingsAnswer, searchRates, ratesAnswer, tipsAnswer, mmtLines, mmtFromData, fmtRange, isoDate, factLines, factTopics, dropStaleDates, courseSlots, livestockSlots, landSlots, harvestSlots, serviceSlots, fullText, serviceKinds, svcKw, serviceExp, serviceWarranty, spaceTipLines, verifySowing, translateTips, SHARIA_REPLY, SHARIA_TALK, compute, nbtXmlRates, parseNbtXml, fmtRate, routeRequest2: routeRequest, setDictRows: rows => { dictRowsNow = rows; }, cleanHistory, withHistory, shapeLines, dropHaramLines, mixedLanguage2: mixedLanguage, guessCategory, getUser, handleConfig, handleMe, handleSeller, handleAdsDelete, handleFavList, handleFavAdd, handleFavDelete, handleAdsCreate, handleOrderCreate, handleOrdersMine, handleOrderStatus, handleTgHook, handleTgLink, handleTgUnlink, processTgUpdate, setupTgHook, orderText, notifySeller, tableReady, adChannelText, postAdToChannel, diagChannel, tgOn, cutAtWord, handleAdsSearch, handleAdsMine, handleDiag, searchAds, formatOwnAds, cleanNewAd, askOpenAISearch, askGemini
 };
