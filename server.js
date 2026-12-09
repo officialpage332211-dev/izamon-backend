@@ -5453,7 +5453,9 @@ function osmPlaces(key, lang = 'tg', debug = null) {
 // после запуска сервера — заранее (по одному, чтобы не нагружать карту): первый человек не ждёт
 const osmWarm = () => Object.keys(OSM_SETS).reduce((p, k) => p.then(() => osmPlaces(k).then(() => new Promise(r => setTimeout(r, 4000)))), Promise.resolve()).catch(() => {});
 // и раз в 3 часа — чтобы неудачные (зеркала были недоступны) подтянулись, а удачные обновились и сохранились
-if (process.env.NODE_ENV !== 'test') { setTimeout(osmWarm, 90000).unref(); setInterval(osmWarm, 3 * 60 * MIN).unref(); }
+// 09.12.2026: зеркала карты отвечают через раз — те, что ещё ни разу не получены (нет в памяти), пробуем каждые 20 минут
+const osmRetry = () => Object.keys(OSM_SETS).filter(k => !OSM_GOOD.has(k)).reduce((p, k) => p.then(() => osmPlaces(k).then(() => new Promise(r => setTimeout(r, 4000)))), Promise.resolve()).catch(() => {});
+if (process.env.NODE_ENV !== 'test') { setTimeout(osmWarm, 90000).unref(); setInterval(osmWarm, 3 * 60 * MIN).unref(); setInterval(osmRetry, 20 * MIN).unref(); }
 
 async function searchListings({ kind, lang, date, query, debug, somon, spread, fixed = null, opts = null }) {
     const hotel = kind === 'places' && fixed === 'hotel';
