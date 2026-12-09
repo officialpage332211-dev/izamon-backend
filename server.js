@@ -9056,7 +9056,7 @@ app.get('/api/stats/me', handleStatsMe);
 //  * GET /api/narx — объявления дня без цен + зашифрованный токен (цены внутри, прочитать нельзя; сервер ничего не хранит);
 //  * POST /api/narx/guess { token, i, guess } — только для вошедших: первая догадка по объявлению запоминается
 //    (app_metadata.iz_narx), второй раз не переиграть; ответ — настоящая цена, ошибка в %, монета;
-//    после пятой догадки монеты начисляются один раз в день (ключ narx:дата): по 1 за каждую с ошибкой не больше 10%.
+//    после пятой догадки монеты начисляются один раз в день (ключ narx:дата): по 1 за каждую с ошибкой не больше 6%.
 // ---------------------------------------------------------------------------
 const NARX_SECTIONS = ['vse-dlya-doma/mebel/', 'kompyuteryi-i-orgtehnika/noutbuki/', 'elektronika-i-tehnika/tehnika-dlya-doma-i-kuhni/',
     'elektronika-i-tehnika/tv-dvd-video/televizoryi/', 'odezhda-i-obuv/obuv/', 'detskij-mir/'];
@@ -9104,7 +9104,7 @@ async function narxBuild(date) {
     }
     if (items.length < 3) throw new Error('мало объявлений');
     const token = narxSeal({ d: date, ids: items.map(x => x.id), p: items.map(x => x.price), u: items.map(x => x.url) });
-    return { items: items.map(({ price, url, ...x }) => x), token };
+    return { items: items.map(({ price, url, ...x }) => ({ ...x, hint: narxHint(price, narxHash(date + ':h:' + x.id)) })), token };
 }
 function narxToday(date) {
     const hit = NARX_MEMO.get(date);
@@ -9115,8 +9115,17 @@ function narxToday(date) {
     NARX_MEMO.set(date, p);
     return p;
 }
-// монета за догадку: ошибка не больше 10% — 1
-function narxPts(guess, price) { const e = Math.abs(guess - price) / price; return { err: Math.round(e * 100), pts: e <= 0.1 ? 1 : 0 }; }
+// 09.12.2026 (решение владельца): подсказка — примерная «полоса» цены (в ~2,4 раза шириной; настоящая цена внутри,
+// но не обязательно посередине), а монета — только за ошибку не больше 6%.
+function narxStep(p) { return p < 100 ? 1 : p < 1000 ? 10 : p < 10000 ? 50 : 100; }
+function narxHint(price, seed) {
+    const R = 2.4, r = 0.2 + (seed % 600) / 1000; // доля «ниже цены»: от 0,2 до 0,8
+    const lo0 = price / Math.pow(R, r), hi0 = price * Math.pow(R, 1 - r);
+    const lo = Math.max(1, Math.floor(lo0 / narxStep(lo0)) * narxStep(lo0)), hi = Math.ceil(hi0 / narxStep(hi0)) * narxStep(hi0);
+    return [Math.min(lo, price), Math.max(hi, price)];
+}
+const NARX_TOL = 0.06;
+function narxPts(guess, price) { const e = Math.abs(guess - price) / price; return { err: Math.round(e * 100), pts: e <= NARX_TOL ? 1 : 0 }; }
 async function handleNarxGet(req, res) {
     if (narxLimited(req.ip)) return res.status(429).json({ ok: false, error: 'rate_limited' });
     try { const out = await narxToday(todayTJ().iso); return res.json({ ok: true, date: todayTJ().iso, ...out }); }
