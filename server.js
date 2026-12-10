@@ -8142,6 +8142,10 @@ async function diagChannel() {
             const wi = await tgCall('getWebhookInfo', {}, watchBotToken());
             out.userBot.hook = wi && wi.url ? (() => { try { const u = new URL(wi.url); return u.host + u.pathname; } catch { return 'set'; } })() : 'none';
             if (wi && wi.last_error_message) out.userBot.hookError = scrub(String(wi.last_error_message)).slice(0, 120);
+            out.userBot.pending = wi && Number(wi.pending_update_count) || 0;
+            if (wi && wi.last_error_date) out.userBot.lastErrorAgoMin = Math.round((Date.now() / 1000 - wi.last_error_date) / 60);
+            if (wi && Array.isArray(wi.allowed_updates)) out.userBot.allowed = wi.allowed_updates;
+            try { const pr = await withTimeout(fetch(`${SITE_BASE}api/telegram?bot=1`), 8000); out.userBot.publicGet = pr.status; } catch (e) { out.userBot.publicGet = scrub(e.message); }
         }
         out.userBot.watchesTable = await tableReady('watches');
     } catch (err) { out.userBot = { ...(out.userBot || {}), error: scrub(err.message) }; }
