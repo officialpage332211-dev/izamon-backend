@@ -683,7 +683,7 @@ const PORTAL_RULES = [
       query: 'Найди актуальные объявления о продаже мобильных телефонов в Таджикистане, сначала на somon.tj: модель, память, состояние, цена, город, контакт продавца.' },
     { re: /^(?:кор\s+ва\s+шуғл|вакансии|ish)$/, mode: 'jobs',
       somon: { tg: 'job', sources: [{ path: 'vakansii/' }, { path: 'vakansii/', page: 2 }], boards: [{ host: 'rg.tj', path: 'vacancies' }, { host: 'savdo.tj', path: 'vakasiya' }, { host: 'paydo.tj', path: 'vakansii' }, { host: 'ola.tj', path: 'vakansii' }],  notCat: /Banki-strahovanie-lizing/i, notWords: /(?<![\p{L}])(?:ищу|ишу|ищем\s+себе)\s+работ|кор\s+мекобам|ҷои\s+кор\s+мекобам|ish\s+qidir/iu, facts: 'job', fixed: 'job' },
-      query: 'Найди актуальные вакансии в Таджикистане на сегодня, сначала на somon.tj: должность, зарплата, город, работодатель, график, контакт. ' + JOB_SKIP_TEXT },
+      query: 'Найди актуальные вакансии в Таджикистане на сегодня (сайты somon.tj и savdo.tj не используй): должность, зарплата, город, работодатель, график, контакт. ' + JOB_SKIP_TEXT },
     { re: /^(?:земли|заминҳои\s+кишт|сельхоз\s+земли|ekin\s+yerlari)$/, mode: 'ads', somon: SOMON_FARMLAND,
       query: 'Найди актуальные объявления о продаже и аренде земли под посев в Таджикистане, сначала на somon.tj: площадь, цена, место, контакт владельца.' },
     { re: /^yer$/, portal: /qishloq/, mode: 'ads', somon: SOMON_FARMLAND,
@@ -2629,7 +2629,7 @@ const WIDE_NOTE = {
 };
 const KIND_TASK = {
     ads: 'Найди до 10 самых свежих объявлений. Ищи сначала на somon.tj, затем на других сайтах объявлений Таджикистана (ola.tj, arzon.tj и др.) и в Telegram-каналах.',
-    jobs: 'Найди до 10 самых свежих вакансий в Таджикистане: somon.tj, сайты вакансий, Telegram-каналы с вакансиями, сайты компаний. ' + JOB_SKIP_TEXT,
+    jobs: 'Найди до 10 самых свежих вакансий в Таджикистане (сайты somon.tj и savdo.tj не используй): сайты вакансий, Telegram-каналы с вакансиями, сайты компаний. ' + JOB_SKIP_TEXT,
     tickets: 'Найди до 10 актуальных авиабилетов из Душанбе и Худжанда по популярным направлениям (Москва, Санкт-Петербург, Стамбул, Дубай, Ташкент, Алматы и др.): aviasales, somonair.com, сайты авиакомпаний и турагентств. В points для билета (только если это прямо написано в источнике, ничего не выдумывай) пиши: «Туда-обратно: цена», «Время вылета: ЧЧ:ММ», «Дни рейсов: Пн, Вт…» — это важнее, чем расстояние и время в пути: их сайт считает сам.',
     tours: 'Найди до 10 актуальных туров и поездок (по Таджикистану и из Таджикистана) у турагентств: цена, даты, оператор.',
     services: 'Найди до 10 актуальных предложений в Таджикистане (школы, курсы, учебные центры, услуги, магазины): название, цена, город, контакт, сайт.',
@@ -4605,7 +4605,10 @@ function somonItem(a, kind, lang = 'ru', facts = null) {
 //  • ola.tj — ждём ответа владельцев (их правила запрещают копирование без разрешения; разбор новой вёрстки готов, 27.11.2026);
 //  • rg.tj — ответ 27.11.2026: «когда активность за месяц перевалит за тысячу — поговорим».
 // Разрешили — убрать хост отсюда (или задать BOARD_OFF на сервере без него).
-const BOARD_OFF = new Set(String(process.env.BOARD_OFF || 'rg.tj,ola.tj').split(',').map(x => x.trim()).filter(Boolean));
+// Отказали в сотрудничестве (10.12.2026, решение владельца — убрать): somon.tj (владелец Larixon, ответ 09.12.2026) и savdo.tj
+// (ответ 10.12.2026). Их объявлений, ссылок и находок поиска на iZamoN нет — независимо от настройки BOARD_OFF на сервере.
+const DECLINED = ['somon.tj', 'savdo.tj'];
+const BOARD_OFF = new Set([...String(process.env.BOARD_OFF || 'rg.tj,ola.tj').split(','), ...DECLINED].map(x => x.trim()).filter(Boolean));
 // и с поддоменами (cdn.ola.tj) — ни в лентах, ни в находках поиска по интернету
 const boardOff = h => { h = String(h || '').toLowerCase().replace(/^www\./, ''); for (const b of BOARD_OFF) if (h === b || h.endsWith('.' + b)) return true; return false; };
 const BOARD_HOSTS = { 'ola.tj': 'https://ola.tj/category/', 'paydo.tj': 'https://paydo.tj/ru/all/', 'savdo.tj': 'https://savdo.tj/category/', 'rg.tj': 'https://rg.tj/' };
@@ -4915,7 +4918,7 @@ async function somonListings(spec, kind, debug, lang = 'ru') {
     const city = spec.city || null;
     const slug = city && city.somon && city.somon[0] || '';
     const jobs = [
-        ...(spec.sources || []).map(src => {
+        ...(BOARD_OFF.has('somon.tj') ? [] : spec.sources || []).map(src => {
             const general = somonUrl(src), local = slug ? somonUrl(src, slug) : null;
             return { host: 'somon.tj', url: local || general, fallback: local ? general : null, local: !!local, words: src.words, get: somonGet };
         }),
@@ -5813,7 +5816,7 @@ ${CARD_GLOSSARY[lang] || ''}
 
 function listingsAnswer(items, kind, lang, own, wide = null, spec = null) {
     // последняя проверка перед показом: запретное не попадает в карточки ни из какого источника
-    items = (items || []).filter(it => !itemForbidden(it, kind));
+    items = (items || []).filter(it => !itemForbidden(it, kind) && !boardOff(hostOf(it.url)));
     own = (own || []).filter(a => !itemForbidden(a, 'ads'));
     const count = items.length + (own ? own.length : 0);
     const label = items.length && items.every(x => x.hotel) ? FOUND_LABEL.hotel : FOUND_LABEL[kind];
