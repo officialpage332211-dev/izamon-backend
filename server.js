@@ -7556,6 +7556,8 @@ async function handleImport(req, res) {
     const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
     if (!url || url.length > 500) return res.status(400).json({ error: 'bad_url' });
     if (importLimited(req.ip)) return res.status(429).json({ error: 'rate_limited' });
+    // сайты, отказавшие в сотрудничестве (somon.tj, savdo.tj), не читаем — человек заполняет сам
+    if (DECLINED.some(d => { const h = hostOf(url).toLowerCase(); return h === d || h.endsWith('.' + d); })) return res.status(422).json({ error: 'blocked' });
     const cached = importCache.get(url);
     if (cached) return res.json(cached);
 
@@ -9202,13 +9204,14 @@ function narxPrice(s) { const n = Number(String(s || '').replace(/[^\d.]/g, ''))
 function narxHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
 // 03.12.2026: somon.tj отвечает нашему серверу 403 — объявления дня берём и с paydo.tj / savdo.tj (поиск по словам).
 // Цены только в сомони: «$», «у.е.», рубли и т.п. в игру не берём — их не сравнить.
-const NARX_BOARDS = [{ host: 'paydo.tj', q: 'диван' }, { host: 'savdo.tj', q: 'холодильник' }, { host: 'paydo.tj', q: 'ноутбук' }, { host: 'savdo.tj', q: 'телевизор' },
-    { host: 'paydo.tj', q: 'стиральная машина' }, { host: 'savdo.tj', q: 'велосипед' }, { host: 'paydo.tj', q: 'детская коляска' }, { host: 'savdo.tj', q: 'шкаф' },
-    { host: 'paydo.tj', q: 'микроволновка' }, { host: 'savdo.tj', q: 'пылесос' }];
+// 10.12.2026: savdo.tj и somon.tj отказали в сотрудничестве — только paydo.tj
+const NARX_BOARDS = [{ host: 'paydo.tj', q: 'диван' }, { host: 'paydo.tj', q: 'холодильник' }, { host: 'paydo.tj', q: 'ноутбук' }, { host: 'paydo.tj', q: 'телевизор' },
+    { host: 'paydo.tj', q: 'стиральная машина' }, { host: 'paydo.tj', q: 'велосипед' }, { host: 'paydo.tj', q: 'детская коляска' }, { host: 'paydo.tj', q: 'шкаф' },
+    { host: 'paydo.tj', q: 'микроволновка' }, { host: 'paydo.tj', q: 'пылесос' }];
 function narxSomoni(a) { const s = String(a.price || '') + ' ' + String(a.priceNote || ''); return !/\$|usd|у\.?\s?е\.?|долл|dollar|€|eur|руб|rub/i.test(s) && !/договор|kelish|тавофуқ/i.test(s); }
 async function narxBuild(date) {
     const h = narxHash('narx:' + date), items = [], seen = new Set();
-    const srcs = NARX_SECTIONS.map(path => ({ somon: path })).concat(NARX_BOARDS);
+    const srcs = (BOARD_OFF.has('somon.tj') ? [] : NARX_SECTIONS.map(path => ({ somon: path }))).concat(NARX_BOARDS.filter(b => !BOARD_OFF.has(b.host)));
     const order = srcs.map((x, k) => srcs[(h + k * 7) % srcs.length]).filter((x, k, a) => a.indexOf(x) === k);
     const lists = await Promise.all(order.map(x => (x.somon ? somonGet(somonUrl({ path: x.somon })) : boardGet(x.host, boardUrl(x))).catch(() => [])));
     for (let k = 0; k < order.length && items.length < 5; k++) {
