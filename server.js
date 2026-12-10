@@ -10433,7 +10433,7 @@ const DG_TX = {
           msg: '💬 Паём ва аризаҳои нав', sec: '📂 Бахш', city: '📍 Шаҳр', any: 'ҳама шаҳрҳо', noSec: 'интихоб кунед', hour: '⏰ Соат', enable: '✅ Фаъол кардан', disable: '🔕 Хомӯш кардан',
           sample: '👁 Намуна ҳозир', back: '⬅️ Бозгашт', pickSec: 'Бахшро интихоб кунед:', pickCity: 'Шаҳрро интихоб кунед:', needSec: 'Барои эълонҳо аввал бахшро интихоб кунед 📂',
           enabled: '✅ Фаъол шуд! Ҳар рӯз соати', disabled: '🔕 Хабарнома хомӯш шуд. Барои фаъол кардан: /daily',
-          morning: '☀️ Субҳ ба хайр! iZamoN', day: '☀️ iZamoN', rateH: '💱 Қурби НБТ', newAds: 'эълони нав', more: 'боз', noNew: 'эълони нав нест', gamesL: '🎮 Бозиҳои рӯз: Сканворд, Калима, Мантиқ, Нархро ёб — тангаҳо ҷамъ кунед!',
+          morning: '☀️ Субҳ ба хайр! iZamoN', day: '☀️ iZamoN', rateH: '💱 Қурби НБТ', newAds: 'эълони нав', more: 'боз', noNew: 'эълони нав нест', gamesL: '🎮 Бозиҳои рӯз: Нархро ёб ва Мантиқ — тангаҳо ҷамъ кунед!',
           msgs: 'паёми нав', orders: 'аризаи нав', noMsg: '💬 Паём ва аризаи нав нест', login: '💬 Барои дидани паёмҳо: дар бот тугмаи сайтро пахш кунед — ворид мешавед.',
           open: '🌐 Кушодан дар iZamoN', settings: '⚙️ Танзим', stop: '🔕 Хомӯш', play: '🎮 Бозӣ' },
     ru: { title: '📬 Ежедневная сводка', intro: 'Одно сообщение в день — только то, что выберете сами. Отключить можно в любой момент: /stop',
@@ -10441,7 +10441,7 @@ const DG_TX = {
           msg: '💬 Новые сообщения и заявки', sec: '📂 Раздел', city: '📍 Город', any: 'все города', noSec: 'выберите', hour: '⏰ Время', enable: '✅ Включить', disable: '🔕 Выключить',
           sample: '👁 Пример сейчас', back: '⬅️ Назад', pickSec: 'Выберите раздел:', pickCity: 'Выберите город:', needSec: 'Для объявлений сначала выберите раздел 📂',
           enabled: '✅ Включено! Каждый день в', disabled: '🔕 Сводка выключена. Включить снова: /daily',
-          morning: '☀️ Доброе утро! iZamoN', day: '☀️ iZamoN', rateH: '💱 Курс НБТ', newAds: 'новых объявлений', more: 'ещё', noNew: 'новых объявлений нет', gamesL: '🎮 Игры дня: Сканворд, Слово, Логика, Угадай цену — собирайте монеты!',
+          morning: '☀️ Доброе утро! iZamoN', day: '☀️ iZamoN', rateH: '💱 Курс НБТ', newAds: 'новых объявлений', more: 'ещё', noNew: 'новых объявлений нет', gamesL: '🎮 Игры дня: Угадай цену и Логика — собирайте монеты!',
           msgs: 'новых сообщений', orders: 'новых заявок', noMsg: '💬 Новых сообщений и заявок нет', login: '💬 Чтобы видеть сообщения, нажмите в боте кнопку сайта — вход произойдёт сам.',
           open: '🌐 Открыть в iZamoN', settings: '⚙️ Настройки', stop: '🔕 Выключить', play: '🎮 Играть' },
     uz: { title: '📬 Kundalik xabarnoma', intro: "Kuniga bitta xabar — faqat o'zingiz tanlagan narsalar. Istalgan vaqtda o'chirish mumkin: /stop",
@@ -10449,7 +10449,7 @@ const DG_TX = {
           msg: '💬 Yangi xabar va arizalar', sec: "📂 Bo'lim", city: '📍 Shahar', any: 'barcha shaharlar', noSec: 'tanlang', hour: '⏰ Soat', enable: '✅ Yoqish', disable: "🔕 O'chirish",
           sample: '👁 Namuna hozir', back: '⬅️ Orqaga', pickSec: "Bo'limni tanlang:", pickCity: 'Shaharni tanlang:', needSec: "E'lonlar uchun avval bo'limni tanlang 📂",
           enabled: '✅ Yoqildi! Har kuni soat', disabled: "🔕 Xabarnoma o'chirildi. Qayta yoqish: /daily",
-          morning: '☀️ Xayrli tong! iZamoN', day: '☀️ iZamoN', rateH: '💱 MBT kursi', newAds: "yangi e'lon", more: 'yana', noNew: "yangi e'lon yo'q", gamesL: "🎮 Kun o'yinlari: Skanvord, So'z, Mantiq, Narxni top — tanga yig'ing!",
+          morning: '☀️ Xayrli tong! iZamoN', day: '☀️ iZamoN', rateH: '💱 MBT kursi', newAds: "yangi e'lon", more: 'yana', noNew: "yangi e'lon yo'q", gamesL: "🎮 Kun o'yinlari: Narxni top va Mantiq — tanga yig'ing!",
           msgs: 'yangi xabar', orders: 'yangi ariza', noMsg: "💬 Yangi xabar va ariza yo'q", login: '💬 Xabarlarni ko\'rish uchun botdagi sayt tugmasini bosing — kirish o\'zi bo\'ladi.',
           open: '🌐 iZamoN da ochish', settings: '⚙️ Sozlash', stop: "🔕 O'chirish", play: "🎮 O'ynash" }
 };
@@ -10550,7 +10550,7 @@ async function dgBuild(sub, sample) {
         if (!sample) sub.seen = [...cards.map(key), ...(sub.seen || [])].filter((x, i, a) => a.indexOf(x) === i).slice(0, 300);
         btns.push([{ text: t.open, url: `${SITE_BASE}?lang=${L}&s=${sub.s}` }]);
     }
-    if (sub.games) { parts.push(t.gamesL); btns.push([{ text: t.play, url: `${SITE_BASE}?lang=${L}&g=scan` }]); }
+    if (sub.games) { parts.push(t.gamesL); btns.push([{ text: t.play, url: `${SITE_BASE}?lang=${L}&g=narx` }]); }
     if (sub.msg) {
         const uid = await dgUser(sub.chat);
         if (!uid) parts.push(t.login);
